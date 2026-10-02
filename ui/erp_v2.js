@@ -32,9 +32,10 @@
   }
 
   function recordsFor(table, job) {
-    return (state.data?.[table] || []).filter(function (row) {
+    const rows = (state.data?.[table] || []).filter(function (row) {
       return s(row["JOB No"]) === job;
     });
+    return window.sortTableRows ? window.sortTableRows(table, rows) : rows;
   }
 
   function formatAmounts(amounts) {

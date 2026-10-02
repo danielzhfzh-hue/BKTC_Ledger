@@ -89,9 +89,34 @@ class DatabaseTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:
             conn.execute('UPDATE "回款记录_设备关联" SET allocated_amount=99')
             conn.commit()
-        self.assertFalse(database.verify_audit_chain(self.db)["ok"])
+        status = database.verify_audit_chain(self.db)
+        self.assertFalse(status["ok"])
+        self.assertTrue(status["chain_ok"])
+        self.assertTrue(status["business_state_ok"])
+        self.assertFalse(status["relations_ok"])
         with self.assertRaises(database.DatabaseValidationError):
             database.save_database(self.db, data, self.rules, backup=False)
+
+    def test_audit_distinguishes_valid_hash_chain_from_derived_allocation_mismatch(self):
+        data = sample_data()
+        data["设备台账"].append({
+            **data["设备台账"][0], "记录ID": "device-2", "製造番号": "26BS001-002",
+            "未税单价": 300,
+        })
+        data["回款记录"] = [{"记录ID": "p1", "JOB No": "26BS001", "款类": "预付款",
+                           "回款日": "2026-09-01", "含税金额": 100, "覆盖批次": "1"}]
+        database.save_database(self.db, data, self.rules, backup=False)
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.execute('UPDATE "回款记录_设备关联" SET allocated_amount=50')
+            conn.commit()
+
+        status = database.verify_audit_chain(self.db)
+
+        self.assertFalse(status["ok"])
+        self.assertTrue(status["chain_ok"])
+        self.assertTrue(status["business_state_ok"])
+        self.assertFalse(status["relations_ok"])
+        self.assertIn("设备关联或分摊金额", status["error"])
 
     def test_financial_coverage_has_stable_ids_foreign_keys_and_exact_total(self):
         data = sample_data()

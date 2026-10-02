@@ -6,6 +6,58 @@ import unittest
 
 class FrontendSaveTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_operational_table_default_sort_is_descending_and_keeps_empty_dates_last(self):
+        source = (pathlib.Path(__file__).resolve().parents[1] / "ui/app.js").read_text(encoding="utf-8")
+        functions = source[source.index("const DEFAULT_TABLE_SORT"):source.index("function visibleRows(")]
+        script = r'''
+const assert = require("node:assert/strict");
+const s = value => String(value ?? "");
+const window = {};
+''' + functions + r'''
+const invoices = sortTableRows("开票记录", [
+  {"记录ID":"old", "开票日":"2026-08-01", "JOB No":"26BS001"},
+  {"记录ID":"empty", "开票日":"", "JOB No":"26BS099"},
+  {"记录ID":"new", "开票日":"2026-09-01", "JOB No":"25BS001"},
+]);
+assert.deepEqual(invoices.map(row => row["记录ID"]), ["new", "old", "empty"]);
+const devices = sortTableRows("设备台账", [
+  {"记录ID":"older-device", "JOB No":"26BS001", "签收日":"2026-08-01"},
+  {"记录ID":"newer-device", "JOB No":"26BS001", "签收日":"2026-09-01"},
+  {"记录ID":"new-job", "JOB No":"26BS002", "签收日":""},
+]);
+assert.deepEqual(devices.map(row => row["记录ID"]), ["new-job", "newer-device", "older-device"]);
+'''
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_new_order_payment_preset_applies_selected_history_terms(self):
+        source = (pathlib.Path(__file__).resolve().parents[1] / "ui/app.js").read_text(encoding="utf-8")
+        function = source[source.index("function applyNocPaymentPreset("):source.index("function applyNocCustomerMasterDefaults(")]
+        script = r'''
+const assert = require("node:assert/strict");
+const state = {_nocPaymentOptions:[{items:[
+  {kind:"预付款", ratio:30, days:0, trigger:"合同生效后", description_zh:"预付款条款"},
+  {kind:"发货款", ratio:70, days:30, trigger:"货到签收后", description_zh:"发货款条款"},
+]}]};
+const elements = {nocTermRows:{innerHTML:""}, nocMasterTermTemplate:{value:"template-1"}};
+const $ = id => elements[id];
+const rows = [];
+const addNocTermRow = (...values) => rows.push(values);
+let refreshed = false;
+const nocTermSummary = () => {refreshed = true;};
+''' + function + r'''
+applyNocPaymentPreset("0");
+assert.equal(elements.nocMasterTermTemplate.value, "");
+assert.equal(rows.length, 2);
+assert.deepEqual(rows[0], ["预付款", 30, 0, "合同生效后", "预付款条款"]);
+assert.deepEqual(rows[1], ["发货款", 70, 30, "货到签收后", "发货款条款"]);
+assert.equal(refreshed, true);
+'''
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
     def test_revision_only_save_refreshes_footer_without_replacing_data(self):
         source = (pathlib.Path(__file__).resolve().parents[1] / "ui/app.js").read_text(encoding="utf-8")
         function = source[source.index("function applyBackendState(r)"):source.index("function saveSnapshot()")]

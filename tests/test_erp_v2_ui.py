@@ -69,6 +69,7 @@ class ErpV2UiTests(unittest.TestCase):
             'id="workItemModal"',
             'id="erpContactMaster"',
             'id="nocMasterTermTemplate"',
+            'id="nocPaymentPreset"',
         ):
             self.assertIn(marker, html)
 
@@ -93,15 +94,36 @@ class ErpV2UiTests(unittest.TestCase):
         ):
             self.assertIn(marker, source)
 
-    def test_quote_conversion_and_master_template_are_wired(self):
+    def test_quote_conversion_and_payment_presets_are_wired(self):
         source = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
         for marker in (
             '"来源报价ID": f.sourceQuoteId',
             '"来源报价单号": f.sourceQuoteNo',
             'call("list_master_data")',
+            'call("quotation_options", customer, "zh")',
+            'applyNocPaymentPreset',
             'fillNocMasterTemplate',
+            '手动输入 / 选择历史条款',
         ):
             self.assertIn(marker, source)
+
+    def test_audit_ui_distinguishes_hash_chain_from_business_validation(self):
+        source = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('const chainOk = chain?.chain_ok ?? chain?.ok;', source)
+        self.assertIn('审计记录完整', source)
+        self.assertIn('数据库写入已锁定', source)
+
+    def test_receivable_detail_columns_use_balanced_widths(self):
+        css = (ROOT / "ui" / "style.css").read_text(encoding="utf-8")
+        self.assertIn('grid-template-columns:minmax(100px,.9fr) minmax(140px,1.4fr)', css)
+
+    def test_operational_tables_have_default_descending_order(self):
+        source = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('"设备台账": ["JOB No", "签收日"]', source)
+        self.assertIn('"发货批次": ["出荷日", "JOB No"]', source)
+        self.assertIn('"开票记录": ["开票日", "JOB No"]', source)
+        self.assertIn('"回款记录": ["回款日", "JOB No"]', source)
+        self.assertIn('window.sortTableRows(table, rows)', (ROOT / "ui" / "erp_v2.js").read_text(encoding="utf-8"))
 
     def test_new_ui_has_japanese_terms(self):
         source = (ROOT / "ui" / "i18n.js").read_text(encoding="utf-8")

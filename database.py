@@ -1916,29 +1916,37 @@ def verify_audit_chain(path):
                 (previous_hash + "\n" + canonical).encode("utf-8")
             ).hexdigest()
             if row["previous_hash"] != previous_hash:
-                return {"ok": False, "checked_events": checked,
+                return {"ok": False, "chain_ok": False, "business_state_ok": None,
+                        "relations_ok": None, "checked_events": checked,
                         "error": f"修订 {row['revision']} 的前序哈希不匹配"}
             if row["event_hash"] != expected:
-                return {"ok": False, "checked_events": checked,
+                return {"ok": False, "chain_ok": False, "business_state_ok": None,
+                        "relations_ok": None, "checked_events": checked,
                         "error": f"修订 {row['revision']} 的审计内容已被改变"}
             previous_hash = expected
             checked += 1
         head = _meta(conn, "audit_chain_head", "")
         if head != previous_hash:
-            return {"ok": False, "checked_events": checked,
+            return {"ok": False, "chain_ok": False, "business_state_ok": None,
+                    "relations_ok": None, "checked_events": checked,
                     "error": "审计链尾标记不匹配，可能有记录被删除"}
         latest = conn.execute("SELECT summary_json FROM _audit_event ORDER BY revision DESC LIMIT 1").fetchone()
         state_hash = (json.loads(latest[0]).get("_business_state_hash") if latest else None) or _meta(conn, "business_state_baseline")
         if state_hash and state_hash != _business_state_hash(conn):
-            return {"ok": False, "checked_events": checked,
+            return {"ok": False, "chain_ok": True, "business_state_ok": False,
+                    "relations_ok": None, "checked_events": checked,
                     "error": "业务数据与最近审计记录不一致，可能绕过应用被直接修改"}
         try:
             _assert_financial_coverage(conn)
             _assert_work_item_links(conn)
         except DatabaseValidationError as error:
-            return {"ok": False, "checked_events": checked, "error": str(error)}
+            return {"ok": False, "chain_ok": True, "business_state_ok": True,
+                    "relations_ok": False, "checked_events": checked, "error": str(error)}
         return {
             "ok": True,
+            "chain_ok": True,
+            "business_state_ok": True,
+            "relations_ok": True,
             "checked_events": checked,
             "head": head,
             "started_at": _meta(conn, "audit_started_at"),

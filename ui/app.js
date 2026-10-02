@@ -425,6 +425,35 @@ $("btnRulesDefault").addEventListener("click", () => {
   renderCounts();
 });
 
+const DEFAULT_TABLE_SORT = {
+  "设备台账": ["JOB No", "签收日"],
+  "发货批次": ["出荷日", "JOB No"],
+  "开票记录": ["开票日", "JOB No"],
+  "回款记录": ["回款日", "JOB No"],
+};
+
+function defaultTableSort(table) {
+  const fields = DEFAULT_TABLE_SORT[table];
+  return fields?.length ? { field: fields[0], dir: -1 } : null;
+}
+
+function compareDefaultTableRows(table, a, b) {
+  for (const field of DEFAULT_TABLE_SORT[table] || []) {
+    const left = s(a[field]), right = s(b[field]);
+    if (!left && right) return 1;
+    if (left && !right) return -1;
+    const compared = right.localeCompare(left, "zh", { numeric: true });
+    if (compared) return compared;
+  }
+  return s(b["记录ID"]).localeCompare(s(a["记录ID"]), "zh", { numeric: true });
+}
+
+function sortTableRows(table, rows) {
+  if (!DEFAULT_TABLE_SORT[table]) return [...rows];
+  return [...rows].sort((a, b) => compareDefaultTableRows(table, a, b));
+}
+window.sortTableRows = sortTableRows;
+
 function visibleRows(table, excludedField = "") {
   const q = state.filter.trim().toLowerCase();
   const cf = state.colFilters[table] || {};
@@ -457,6 +486,8 @@ function visibleRows(table, excludedField = "") {
       else cmp = String(recs[a][f] ?? "").localeCompare(String(recs[b][f] ?? ""), "zh");
       return d * cmp;
     });
+  } else if (DEFAULT_TABLE_SORT[table]) {
+    idxs.sort((a, b) => compareDefaultTableRows(table, recs[a], recs[b]));
   }
   return idxs;
 }
@@ -692,7 +723,7 @@ function renderGrid() {
   const fields = fieldsOf(table);
   const all = visibleRows(table);
   const total = all.length;
-  const so = state.sortBy[state.tab];
+  const so = state.sortBy[state.tab] || defaultTableSort(state.tab);
   const cfT = state.colFilters[state.tab] || {};
   const colgroup = `<col data-field="__check" style="width:36px">` + fields.map((f) =>
     `<col data-field="${esc(f.name)}" style="width:${columnWidth(table, f.name)}px">`
@@ -1892,7 +1923,7 @@ $("btnClearFilter").addEventListener("click", () => {
   $("filterKeyword").value = "";
   closeColFilter();
   renderGrid();
-  toast("已清除筛选/排序（含客户与 JOB 跨表筛选）");
+  toast("已清除筛选和手动排序（含客户与 JOB 跨表筛选）");
 });
 
 // 表头：点列名=排序(升→降→取消)；点 ▾=打开该列筛选
@@ -1903,9 +1934,11 @@ $("gridHead").addEventListener("click", (e) => {
   const th = e.target.closest("th.col-h");
   if (!th) return;
   const field = th.dataset.field;
-  const cur = state.sortBy[state.tab];
+  const explicit = state.sortBy[state.tab];
+  const cur = explicit || defaultTableSort(state.tab);
   let dir;
-  if (!cur || cur.field !== field) dir = 1;
+  if (!explicit && cur?.field === field) dir = 1;
+  else if (!cur || cur.field !== field) dir = 1;
   else if (cur.dir === 1) dir = -1;
   else dir = 0;
   if (dir) state.sortBy[state.tab] = { field, dir };
@@ -2300,10 +2333,18 @@ function renderAuditEvents(result) {
   state.auditChain = result.chain || null;
   const chain = state.auditChain;
   const chainBox = $("auditChain");
-  chainBox.className = "audit-chain " + (chain?.ok ? "ok" : "bad");
-  chainBox.textContent = chain?.ok
-    ? `审计链完整 · ${chain.checked_events} 次保存 · 基线修订 ${chain.start_revision}`
-    : `审计链异常 · ${chain?.error || "无法验证"}`;
+  const chainOk = chain?.chain_ok ?? chain?.ok;
+  if (chainOk && chain?.ok) {
+    chainBox.className = "audit-chain ok";
+    chainBox.textContent = `审计链完整 · ${chain.checked_events} 次保存 · 基线修订 ${chain.start_revision}`;
+  } else if (chainOk) {
+    chainBox.className = "audit-chain warning";
+    const issue = chain?.business_state_ok === false ? "业务记录校验失败" : "关联数据校验失败";
+    chainBox.textContent = `审计记录完整 · ${chain.checked_events} 次保存；${issue}，数据库写入已锁定 · ${chain?.error || "请检查关联数据"}`;
+  } else {
+    chainBox.className = "audit-chain bad";
+    chainBox.textContent = `审计链异常 · ${chain?.error || "无法验证"}`;
+  }
   const rows = [];
   for (const event of state.auditEvents) {
     for (const change of event.changes || []) {
@@ -3504,11 +3545,47 @@ function fillNocMasterTemplate(templateId) {
   if (!templateId || !state._nocMasterData) return;
   const template = (state._nocMasterData.payment_templates || []).find((x) => x.template_id === templateId);
   if (!template) return;
+  $("nocPaymentPreset").value = "";
   $("nocTermRows").innerHTML = "";
   for (const item of (template.items || [])) {
     addNocTermRow(item.kind, item.ratio, item.days, item.trigger, item.description_zh || item.description || "");
   }
   if (!(template.items || []).length) addNocTermRow();
+  nocTermSummary();
+}
+
+async function loadNocPaymentPresets(customer = $("nocCustomer")?.value || "") {
+  const select = $("nocPaymentPreset");
+  const request = (state._nocPaymentPresetRequest || 0) + 1;
+  state._nocPaymentPresetRequest = request;
+  try {
+    const options = (await call("quotation_options", customer, "zh")).payment_options || [];
+    if (request !== state._nocPaymentPresetRequest) return;
+    state._nocPaymentOptions = options;
+    select.value = "";
+    select.innerHTML = '<option value="">手动输入 / 选择历史条款</option>' + options.map((item, index) => {
+      const customer = item.customer ? ` · ${item.customer}` : "";
+      return `<option value="${index}">${esc(item.description_zh || `${item.ratio}% ${item.kind}`)}${esc(customer)}</option>`;
+    }).join("");
+  } catch (error) {
+    if (request !== state._nocPaymentPresetRequest) return;
+    select.innerHTML = '<option value="">付款条件读取失败</option>';
+    console.warn("payment presets unavailable", error);
+  }
+}
+
+function applyNocPaymentPreset(index) {
+  if (index === "") return;
+  const option = state._nocPaymentOptions?.[Number(index)];
+  if (!option) return;
+  const items = option.items?.length ? option.items : [option];
+  $("nocMasterTermTemplate").value = "";
+  $("nocTermRows").innerHTML = "";
+  for (const item of items) {
+    addNocTermRow(item.kind, item.ratio, item.days, item.trigger,
+      item.description_zh || item.description || item.description_en || "");
+  }
+  if (!items.length) addNocTermRow();
   nocTermSummary();
 }
 
@@ -3572,13 +3649,6 @@ function addNocTermRow(kind, ratio, days, trigger, desc) {
     tr.querySelector(".nt-desc").value = desc || "";
   }
 }
-function fillNocTemplate(key) {
-  const terms = PAYMENT_TEMPLATES[key];
-  if (!terms) return;
-  $("nocTermRows").innerHTML = "";
-  for (const t of terms) addNocTermRow(t.kind, t.ratio, t.days, t.trigger, t.desc);
-  nocTermSummary();
-}
 function nocTermSummary() {
   let total = 0, n = 0;
   document.querySelectorAll("#nocTermRows tr").forEach((tr) => {
@@ -3632,6 +3702,8 @@ async function applyQuoteToNocForm(quoteId) {
       row.querySelector(".nd-price").value = Number(item.unit_price) || 0;
     }
     if (!quote.items?.length) addNocDeviceRow();
+    $("nocMasterTermTemplate").value = "";
+    $("nocPaymentPreset").value = "";
     $("nocTermRows").innerHTML = "";
     const terms = quote.payment_items || [];
     if (terms.length) {
@@ -3639,6 +3711,7 @@ async function applyQuoteToNocForm(quoteId) {
     } else {
       addNocTermRow();
     }
+    await loadNocPaymentPresets(s(quote.customer));
     nocUpdateSummary();
     nocTermSummary();
     toast(`已从 ${quote.quote_no} 带入订单头、${quote.items?.length || 0} 个型号和付款条件`, "ok");
@@ -3661,6 +3734,8 @@ async function openNewOrder() {
   $("nocBatch").value = "1";
   $("nocShipDate").value = "";
   $("nocTermRows").innerHTML = "";
+  $("nocMasterTermTemplate").value = "";
+  $("nocPaymentPreset").value = "";
   addNocTermRow();
   nocTermSummary();
   $("nocDevRows").innerHTML = "";
@@ -3671,7 +3746,7 @@ async function openNewOrder() {
   state._nocSubmitting = false;
   state._nocQuote = null;
   $("newOrderModal").classList.remove("hidden");
-  await Promise.all([loadNocQuoteTemplates(), loadNocMasterData()]);
+  await Promise.all([loadNocQuoteTemplates(), loadNocMasterData(), loadNocPaymentPresets()]);
 }
 
 function closeNewOrder() { $("newOrderModal").classList.add("hidden"); }
@@ -3808,7 +3883,11 @@ $("nocDevRows").addEventListener("click", (e) => {
 $("nocJobKind").addEventListener("change", (e) => { $("nocJob").value = suggestJobNo(e.target.value); });
 $("nocQuoteTemplate").addEventListener("change", (e) => applyQuoteToNocForm(e.target.value));
 $("nocMasterTermTemplate").addEventListener("change", (e) => fillNocMasterTemplate(e.target.value));
-$("nocCustomer").addEventListener("change", applyNocCustomerMasterDefaults);
+$("nocPaymentPreset").addEventListener("change", (e) => applyNocPaymentPreset(e.target.value));
+$("nocCustomer").addEventListener("change", () => {
+  applyNocCustomerMasterDefaults();
+  loadNocPaymentPresets();
+});
 $("nocAddTerm").addEventListener("click", () => { addNocTermRow(); nocTermSummary(); });
 $("nocTermRows").addEventListener("input", nocTermSummary);
 $("nocTermRows").addEventListener("click", (e) => {
@@ -3816,9 +3895,6 @@ $("nocTermRows").addEventListener("click", (e) => {
   if (!del) return;
   del.closest("tr").remove();
   nocTermSummary();
-});
-document.querySelectorAll(".noc-tmpl").forEach((b) => {
-  b.addEventListener("click", () => fillNocTemplate(b.dataset.tmpl));
 });
 $("nocOk").addEventListener("click", () => {
   if (state._nocSubmitting) return;

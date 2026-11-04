@@ -56,7 +56,8 @@ class FeedTests(unittest.TestCase):
             (old/'quote.pdf').write_bytes(b'quote')
             updater.preserve_local_files(old, stage, {'database_path': str(db), 'database_backup': str(backup)})
             conn.close()
-            with sqlite3.connect(stage/'data'/'ledger.db') as check:
+            from contextlib import closing
+            with closing(sqlite3.connect(stage/'data'/'ledger.db')) as check:
                 self.assertEqual(check.execute('SELECT value FROM records').fetchone()[0], 'latest')
             self.assertEqual((stage/'quote.pdf').read_bytes(), b'quote')
             self.assertEqual((stage/'data'/'other.txt').read_text(), 'keep')

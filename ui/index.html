@@ -204,6 +204,7 @@
                 <label class="quote-span-two">报价主题<input id="quoteSubject" data-qf="subject" autocomplete="off"></label>
                 <label>币种<select id="quoteCurrency" data-qf="currency"><option>RMB</option><option>USD</option><option>JPY</option><option>EUR</option></select></label>
                 <label>税率 %<input id="quoteTax" data-qf="tax_rate" type="number" min="0" max="100" step="any"></label>
+                <label>价格口径<select id="quotePriceBasis" data-qf="price_basis"><option value="tax_exclusive">未税价</option><option value="tax_inclusive">含税价</option></select></label>
                 <label>有效期至<input id="quoteValidUntil" data-qf="valid_until" autocomplete="off" placeholder="YYYY-MM-DD（可留空）"></label>
               </div>
               <div class="quote-issuer quote-fields">
@@ -218,7 +219,7 @@
               <div class="quote-section-head"><h3>报价明细</h3><button id="btnQuoteAddItem">＋ 添加明细</button></div>
               <div class="quote-items-wrap">
                 <table class="quote-items">
-                  <thead><tr><th>No.</th><th>型号 / 项目</th><th>说明</th><th>数量</th><th>单位</th><th>未税单价</th><th>金额</th><th>备注</th><th></th></tr></thead>
+                  <thead><tr><th>No.</th><th>型号 / 项目</th><th>说明</th><th>数量</th><th>单位</th><th id="quotePriceHeader">未税单价</th><th>金额</th><th>备注</th><th></th></tr></thead>
                   <tbody id="quoteItemRows"></tbody>
                 </table>
               </div>
@@ -232,7 +233,7 @@
             <section class="quote-section">
               <h3>商务条款</h3>
               <div class="quote-fields">
-                <label>质保条款<select id="quoteWarranty" data-qf="warranty"></select></label>
+                <label>质保条款<input id="quoteWarranty" data-qf="warranty" list="dlQuoteWarranty" autocomplete="off" placeholder="手动输入 / 选择历史条款"></label>
                 <label>贸易条款 / Incoterm<select id="quoteIncoterm" data-qf="incoterm"></select></label>
                 <label>送货地点<input id="quoteShipTo" data-qf="ship_to" list="dlShipTo" autocomplete="off"></label>
                 <label>交货期<input id="quoteDeliveryTerms" data-qf="delivery_terms" autocomplete="off"></label>
@@ -273,8 +274,8 @@
               <td>质保开始日/结束日/质保期、验收状态都在这里改。</td></tr>
           <tr><td>修改设备属于哪个批次</td><td>设备台账 或 发货批次页「✎ 重命名批次」</td>
               <td><b>批次归属以设备行为准</b>：改设备行的“发货批次”列；改名用发货批次页的「✎ 重命名批次」会自动同步设备/开票/回款。</td></tr>
-          <tr><td>添加发货批次</td><td>发货批次 →「新增发货批次」</td>
-              <td>选择 JOB、填写批次和出荷日，并可勾选同一 JOB 的设备移入；<b>台数/未税合计/含税合计/覆盖番号自动计算</b>。</td></tr>
+          <tr><td>添加发货批次</td><td>新建订单，或发货批次 →「新增发货批次」</td>
+              <td>新建订单时可添加多个批次并填写出荷日；设备明细可选择所属批次，同型号分批时拆分为多行。已有订单也可在发货批次页新增并移入设备。</td></tr>
           <tr><td>修改发货信息（出荷日）</td><td>发货批次</td>
               <td>直接改“出荷日”；台数/金额不要手改，保存时自动重算。</td></tr>
           <tr><td>添加/修改开票</td><td>开票记录 →「新增开票记录」</td>
@@ -421,7 +422,7 @@
          · <b>单一数据源</b>：数据库是唯一权威数据源；展示台账仅供查看。应用导出的可编辑 Excel 可在外部修改，通过差异预览和二次确认后写入数据库。<br>
          · <b>审计记录</b>：新增、删除和实质字段修改与业务数据在同一事务写入；失败保存不会留下审计记录。请先设置正确的“当前操作人”。<br>
          · <b>导出台账</b>：按数据库重写同目录同名 <code>xlsx</code>（导航页 / 未回收管理表 / 各 JOB 页），旧版自动进同目录 <code>备份/</code>（留近 10 份）。<br>
-         · <b>检查更新</b>：联网查 GitHub 最新 Release（仅 push 到 main 还不会产生可更新版本）；有新版可点「下载并安装」。安装前会校验 SHA-256 并创建数据库备份；新版本未能加载数据库时会自动回滚。程序文件夹需允许当前用户写入（未签名，首开仍需 Mac 右键打开 / Windows SmartScreen「仍要运行」）。</p>
+         · <b>检查更新</b>：从 VPS 检查更新；更新前验证发布签名和 SHA-256，并备份本地数据库。更新仅替换程序，新版本加载失败会自动回滚；成功后清理旧程序。程序目录需要可写。</p>
     </div>
   </section>
 </main>
@@ -580,7 +581,7 @@
       <div id="quoteHistorySummary" class="quote-history-summary"></div>
       <div class="quote-history-wrap">
         <table class="quote-history-table">
-          <thead><tr><th>日期</th><th>报价编号</th><th>状态</th><th>客户</th><th>数量</th><th>币种</th><th>未税单价</th><th>金额</th></tr></thead>
+          <thead><tr><th>日期</th><th>报价编号</th><th>状态</th><th>客户</th><th>数量</th><th>币种</th><th>价格口径</th><th>报价单价</th><th>金额</th></tr></thead>
           <tbody id="quoteHistoryBody"></tbody>
         </table>
       </div>
@@ -621,20 +622,22 @@
       </div>
 
       <div class="noc-section">
-        <h4>② 设备明细 → 设备台账（每行一个型号 × 台数；提交后按台数生成占位行）<button id="nocAddDev" type="button" class="noc-mini">＋ 添加型号</button></h4>
-        <table class="noc-dev-table">
-          <thead><tr><th>设备型号</th><th style="width:64px">台数</th><th style="width:110px">未税单价</th><th>PO No</th><th style="width:80px">是否无偿</th><th style="width:36px"></th></tr></thead>
-          <tbody id="nocDevRows"></tbody>
+        <h4>② 发货 → 发货批次<button id="nocAddBatch" type="button" class="noc-mini">＋ 添加发货批次</button></h4>
+        <table class="noc-dev-table noc-batch-table">
+          <thead><tr><th>发货批次名</th><th>出荷日</th><th style="width:40px"></th></tr></thead>
+          <tbody id="nocBatchRows"></tbody>
         </table>
-        <div id="nocDevSummary" class="muted"></div>
+        <div class="muted">每条设备行选择所属批次；同型号需要分批时请拆分为多行。</div>
+        <div id="nocBatchSummary" class="muted"></div>
       </div>
 
       <div class="noc-section">
-        <h4>③ 发货 → 发货批次</h4>
-        <div class="noc-grid">
-          <label>发货批次名 <input id="nocBatch" value="1" autocomplete="off"></label>
-          <label>出荷日 <input id="nocShipDate" type="date"></label>
-        </div>
+        <h4>③ 设备明细 → 设备台账（每行一个型号 × 台数 × 发货批次；同型号分批时请拆分为多行）<button id="nocAddDev" type="button" class="noc-mini">＋ 添加型号</button></h4>
+        <table class="noc-dev-table noc-order-device-table">
+          <thead><tr><th>设备型号</th><th>台数</th><th>发货批次</th><th>未税单价</th><th>PO No</th><th>是否无偿</th><th style="width:36px"></th></tr></thead>
+          <tbody id="nocDevRows"></tbody>
+        </table>
+        <div id="nocDevSummary" class="muted"></div>
       </div>
 
       <div class="noc-section">
@@ -681,6 +684,7 @@
 <datalist id="dlShipTo"></datalist>
 <datalist id="dlPo"></datalist>
 <datalist id="dlKind"></datalist>
+<datalist id="dlQuoteWarranty"></datalist>
 
 <div id="toast" class="toast hidden"></div>
 

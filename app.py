@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-__version__ = "1.14.5"
+__version__ = "1.15.0"
 APP_DISPLAY_NAME = "上海康肯销售订单管理系统"
 REPO = "danielzhfzh-hue/BKTC_Ledger"
 CANONICAL_PROJECT_ROOT = "/Users/danielzhu/projects/订单整理/BKTC_Ledger"
@@ -37,6 +37,7 @@ import order_ops  # noqa: E402
 import move_in_request  # noqa: E402
 import quotation as quotation_export  # noqa: E402
 import updater  # noqa: E402
+import update_feed  # noqa: E402
 import webview  # noqa: E402
 
 
@@ -810,41 +811,23 @@ class Api:
         return res[0] if res else None
 
     def check_update(self):
-        """查 GitHub 最新 Release：走网页 releases/latest 302 重定向读 tag，
-        避开 API 匿名 60 次/时限流；资产下载 URL 直接构造（公开库免鉴权）。"""
-        latest_url = f"https://github.com/{REPO}/releases/latest"
-        want = "macOS" if sys.platform == "darwin" else "Windows"
-        asset_name = (f"BKTC_Ledger-{want}.tar.gz" if sys.platform == "darwin"
-                      else f"BKTC_Ledger-{want}.zip")
         try:
-            req = urllib.request.Request(latest_url, headers={"User-Agent": "BKTC_Ledger"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                tag = _tag_from_location(resp.geturl())
-        except (urllib.error.URLError, OSError) as e:
-            return {"current": __version__, "latest": None, "has_update": False,
-                    "error": f"无法访问 GitHub：{e}"}
-        if not tag:
-            return {"current": __version__, "latest": None, "has_update": False,
-                    "error": "未找到最新版本（可能尚未发布 Release）"}
-        asset_url = f"https://github.com/{REPO}/releases/download/v{tag}/{asset_name}"
-        return {
-            "current": __version__, "latest": tag,
-            "has_update": _parse_version(tag) > _parse_version(__version__),
-            "release_url": f"https://github.com/{REPO}/releases/tag/v{tag}",
-            "asset_name": asset_name, "asset_url": asset_url,
-            "checksum_url": asset_url + ".sha256",
-        }
+            asset = update_feed.latest_asset()
+            if not asset:
+                return {"current": __version__, "has_update": False,
+                        "error": "当前系统架构尚未发布更新包"}
+            return {"current": __version__, "latest": asset["version"],
+                    "has_update": update_feed.version_tuple(asset["version"]) > update_feed.version_tuple(__version__),
+                    "asset_name": asset["name"], "asset_url": asset["url"],
+                    "checksum_url": "", "notes": asset.get("notes", "")}
+        except Exception as exc:
+            return {"current": __version__, "has_update": False,
+                    "error": f"无法检查 VPS 更新（连接或签名校验失败）：{exc}"}
 
     @staticmethod
     def _download_update_file(url, path, limit):
-        parsed = urlparse(url or "")
-        if parsed.scheme != "https" or parsed.hostname != "github.com":
-            raise ValueError("更新文件只允许从 GitHub HTTPS Release 下载")
-        if "/releases/download/" not in parsed.path:
-            raise ValueError("更新链接不是 GitHub Release 资产")
-        request = urllib.request.Request(url, headers={"User-Agent": "BKTC_Ledger"})
         total = 0
-        with urllib.request.urlopen(request, timeout=180) as response, open(path, "wb") as output:
+        with update_feed.open_url(url, timeout=180) as response, open(path, "wb") as output:
             while True:
                 chunk = response.read(1024 * 1024)
                 if not chunk:
@@ -889,13 +872,11 @@ class Api:
     def install_update(self, asset_url, checksum_url, asset_name, version):
         """Verify, stage and hand off to an isolated helper for atomic swap/rollback."""
         target_dir, executable_relative, platform_name = self._install_locations()
-        expected_name = ("BKTC_Ledger-Windows.zip" if platform_name == "Windows"
-                         else "BKTC_Ledger-macOS.tar.gz")
-        if asset_name != expected_name:
-            raise ValueError("更新资产与当前操作系统不匹配")
-        expected_url = f"https://github.com/{REPO}/releases/download/v{version}/{asset_name}"
-        if asset_url != expected_url or checksum_url != expected_url + ".sha256":
-            raise ValueError("更新包与校验文件必须来自同一个 GitHub Release")
+        asset = update_feed.latest_asset()
+        if not asset or (asset["version"], asset["name"], asset["url"]) != (version, asset_name, asset_url):
+            raise ValueError("更新清单已变化，请重新检查更新")
+        if update_feed.version_tuple(version) <= update_feed.version_tuple(__version__):
+            raise ValueError("仅允许安装更高版本")
         if not os.path.isfile(self.database_path):
             raise RuntimeError(f"找不到当前数据库，已取消更新：{self.database_path}")
 
@@ -908,20 +889,20 @@ class Api:
         helper_root = None
         try:
             archive = os.path.join(update_root, asset_name)
-            checksum_path = archive + ".sha256"
-            self._download_update_file(asset_url, archive, updater.MAX_ARCHIVE_BYTES)
-            self._download_update_file(checksum_url, checksum_path, 4096)
-            with open(checksum_path, encoding="utf-8") as checksum_file:
-                updater.verify_sha256(archive, checksum_file.read())
+            self._download_update_file(asset_url, archive, asset["size"])
+            if os.path.getsize(archive) != asset["size"]:
+                raise ValueError("更新包下载不完整")
+            updater.verify_sha256(archive, asset["sha256"])
 
             unpacked = os.path.join(update_root, "unpacked")
             updater.extract_archive(archive, unpacked)
             release_app = self._find_release_app(unpacked, platform_name)
+            updater.validate_program_only(unpacked)
             stage_root = tempfile.mkdtemp(prefix=".BKTC_Ledger-stage-", dir=install_parent)
             stage_dir = os.path.join(stage_root, "program")
             shutil.copytree(release_app, stage_dir, symlinks=True)
 
-            # Keep an application-support snapshot permanently as the pre-update
+            # Keep an application-support snapshot as the pre-update
             # recovery point; SQLite backup accounts for committed WAL contents.
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             safe_version = re.sub(r"[^0-9.]", "", str(version)) or "unknown"
@@ -978,6 +959,7 @@ class Api:
                 "xlsx_path": self.xlsx_path, "xlsx_backup": xlsx_backup,
                 "xlsx_existed": xlsx_existed, "version": version,
                 "temporary_dir": update_root, "stage_parent": stage_root,
+                "preserve_local": True, "backup_dir": backup_dir,
             }
             with open(state_path, "w", encoding="utf-8") as state_file:
                 json.dump(state, state_file, ensure_ascii=False)
@@ -1040,6 +1022,12 @@ def main():
 
     config_path = _default_config_path()
     config = _load_config(config_path)
+    if IS_FROZEN:
+        executable = Path(sys.executable).resolve()
+        target = str(executable.parent) if os.name == "nt" else next(
+            (str(parent) for parent in executable.parents if parent.name.endswith(".app")), "")
+        if target:
+            updater.finish_cleanup(os.path.dirname(config_path), target)
 
     data_path = (
         args.database or args.store or os.environ.get("BKTC_DATABASE")

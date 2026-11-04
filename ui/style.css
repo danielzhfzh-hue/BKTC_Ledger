@@ -622,10 +622,21 @@ footer { min-height: 34px; padding: 6px 22px; color: #3d4b56; background: #e8eef
 .noc-dev-table th { position: static; padding: 6px; color: #fff; background: var(--brand); text-align: left; }
 .noc-dev-table td { padding: 3px 4px; vertical-align: middle; }
 .noc-dev-table td input, .noc-dev-table td select { min-height: 28px; padding: 4px 6px; background: #fff; border: 1px solid var(--line); border-radius: 3px; }
+.noc-batch-table { max-width: 520px; }
+.noc-batch-table td input { width: 100%; box-sizing: border-box; }
+.noc-order-device-table { table-layout: fixed; }
+.noc-order-device-table th:nth-child(1) { width: 23%; }
+.noc-order-device-table th:nth-child(2) { width: 7%; }
+.noc-order-device-table th:nth-child(3) { width: 14%; }
+.noc-order-device-table th:nth-child(4) { width: 13%; }
+.noc-order-device-table th:nth-child(5) { width: 18%; }
+.noc-order-device-table th:nth-child(6) { width: 11%; }
+.noc-order-device-table th:nth-child(7) { width: 6%; }
+.noc-order-device-table td input, .noc-order-device-table td select { width: 100%; min-width: 0; box-sizing: border-box; }
 .noc-term-table td input, .noc-term-table td select { width: 100%; }
 .noc-dev-table td.noc-del { text-align: center; }
 .noc-dev-table td.noc-del button { min-height: 22px; padding: 2px 6px; color: var(--danger); background: transparent; }
-#nocDevSummary { margin-top: 6px; }
+#nocDevSummary, #nocBatchSummary { margin-top: 6px; }
 .noc-errors { margin-bottom: 10px; padding: 8px 10px; color: var(--danger); background: var(--danger-soft); border: 1px solid #efbdc2; border-radius: 4px; font-size: 11px; }
 .noc-errors ul { margin: 4px 0 0; padding-left: 18px; }
 .noc-template-preview { margin-top: 6px; padding: 6px 10px; background: #fff; border: 1px dashed var(--line-strong); border-radius: 4px; font-size: 11px; line-height: 1.6; white-space: pre-wrap; }

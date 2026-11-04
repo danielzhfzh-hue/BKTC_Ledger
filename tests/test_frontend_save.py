@@ -6,6 +6,48 @@ import unittest
 
 class FrontendSaveTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_custom_quotation_warranty_survives_option_refresh(self):
+        source = (pathlib.Path(__file__).resolve().parents[1] / "ui/app.js").read_text(encoding="utf-8")
+        render = source[source.index("function renderQuoteOptions("):source.index("function renderQuotePaymentPresets(")]
+        load = source[source.index("async function loadQuoteOptions("):source.index("// Legacy endpoint kept for old databases/releases:")]
+        script = r'''
+const assert = require("node:assert/strict");
+const s = value => String(value ?? "");
+const esc = value => s(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+const custom = "2 years warranty after final acceptance";
+const options = {issuer_presets:[], default_warranty:"默认质保",
+  warranty_options:["默认质保", "历史质保", "历史质保"], incoterm_options:["CIP"]};
+const state = {quoteOptions:options, currentQuotation:{warranty:"已保存的旧条款"}};
+const elements = {quoteIssuerKey:{tagName:"SELECT", value:"beijing"},
+  quoteWarranty:{tagName:"INPUT", value:custom}, dlQuoteWarranty:{innerHTML:""},
+  quoteIncoterm:{tagName:"SELECT", value:"CIP", innerHTML:""}};
+const $ = id => elements[id];
+const quoteSelectValue = (element, value) => {
+  assert.equal(element.tagName, "SELECT"); element.value = value;
+};
+const applyIssuerPreset = () => {}, renderQuotePaymentPresets = () => {};
+const call = async () => options;
+const toast = error => {throw new Error(error);};
+''' + render + load + r'''
+(async () => {
+  renderQuoteOptions(options, {warranty:custom, incoterm:"CIP"});
+  assert.equal(elements.quoteWarranty.value, custom);
+  assert.ok(elements.dlQuoteWarranty.innerHTML.includes(custom));
+  assert.ok(elements.dlQuoteWarranty.innerHTML.includes("默认质保"));
+  assert.equal(elements.dlQuoteWarranty.innerHTML.match(/历史质保/g).length, 2);
+  elements.quoteWarranty.value = '到货后24个月 & "延长"';
+  await loadQuoteOptions("客户", "en");
+  assert.equal(elements.quoteWarranty.value, '到货后24个月 & "延长"');
+  assert.ok(elements.dlQuoteWarranty.innerHTML.includes("&amp; &quot;延长&quot;"));
+  elements.quoteWarranty.value = "";
+  await loadQuoteOptions("客户", "zh");
+  assert.equal(elements.quoteWarranty.value, "");
+})().catch(error => {console.error(error); process.exitCode = 1;});
+'''
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
     def test_operational_table_default_sort_is_descending_and_keeps_empty_dates_last(self):
         source = (pathlib.Path(__file__).resolve().parents[1] / "ui/app.js").read_text(encoding="utf-8")
         functions = source[source.index("const DEFAULT_TABLE_SORT"):source.index("function visibleRows(")]

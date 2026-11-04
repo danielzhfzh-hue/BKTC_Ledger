@@ -11,6 +11,7 @@ from openpyxl import load_workbook
 
 import core
 import database
+import quotation
 
 
 def sample_data():
@@ -631,6 +632,30 @@ class DatabaseTests(unittest.TestCase):
             )
 
         self.assertEqual(database.get_revision(self.db), initial["revision"])
+
+    def test_custom_warranty_is_saved_reusable_and_exported(self):
+        initial = database.save_database(
+            self.db, sample_data(), self.rules, backup=False,
+            reason="database_created",
+        )
+        warranty = "2 years warranty after final acceptance"
+        saved = database.save_quotation(self.db, {
+            "quote_no": "CUSTOM-WARRANTY", "quote_date": "2026-10-08",
+            "customer": "测试客户", "warranty": warranty,
+            "items": [{"model": "KT1000FA", "quantity": 2, "unit_price": 260000}],
+        }, expected_revision=initial["revision"], backup=False,
+            audit_context={"source": "quotation_save"})
+        reopened = database.get_quotation(self.db, saved["quotation"]["quote_id"])
+        self.assertEqual(reopened["warranty"], warranty)
+        for language in ("zh", "en"):
+            self.assertIn(warranty, database.quotation_options(self.db, "测试客户", language)["warranty_options"])
+        output = self.root / "quotation.xlsx"
+        quotation.export_quotation_xlsx(reopened, output)
+        sheet = load_workbook(output)["Quotation"]
+        warranty_row = next(cell.row for cell in sheet["A"] if cell.value == "Warranty")
+        self.assertEqual(sheet.cell(warranty_row, 3).value, warranty)
+        self.assertEqual(database.get_revision(self.db), saved["revision"])
+        self.assertTrue(database.verify_audit_chain(self.db)["ok"])
 
     def test_quotation_options_prioritize_customer_and_delete_is_audited(self):
         initial = database.save_database(

@@ -107,6 +107,15 @@ class ErpV2UiTests(unittest.TestCase):
         ):
             self.assertIn(marker, source)
 
+    def test_quotation_warranty_is_editable_with_history_suggestions(self):
+        html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        start = html.index('<label>质保条款')
+        control = html[start:html.index('</label>', start)]
+        self.assertRegex(control, r'<input\b[^>]*id="quoteWarranty"[^>]*list="dlQuoteWarranty"')
+        self.assertIn('data-qf="warranty"', control)
+        self.assertEqual(html.count('id="dlQuoteWarranty"'), 1)
+        self.assertNotRegex(control, r'<select\b[^>]*id="quoteWarranty"')
+
     def test_audit_ui_distinguishes_hash_chain_from_business_validation(self):
         source = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
         self.assertIn('const chainOk = chain?.chain_ok ?? chain?.ok;', source)

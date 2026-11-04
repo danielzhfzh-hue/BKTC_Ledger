@@ -1,0 +1,35 @@
+name: VPS program-only builds
+on:
+  workflow_dispatch:
+  push:
+    branches: ["release/vps-updater-*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python -m unittest discover -s tests -q
+      - shell: bash
+        run: |
+          pyinstaller --noconfirm --windowed --clean --name BKTC_Ledger --add-data "ui${{ runner.os == 'Windows' && ';' || ':' }}ui" --collect-all webview --hidden-import webview.platforms.edgechromium app.py
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            plutil -replace CFBundleShortVersionString -string 1.15.0 dist/BKTC_Ledger.app/Contents/Info.plist
+            codesign --force --deep --sign - dist/BKTC_Ledger.app
+            python scripts/package_update.py dist/BKTC_Ledger.app --output update-artifacts
+          else
+            python scripts/package_update.py dist/BKTC_Ledger --output update-artifacts
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VPS-update-${{ runner.os }}
+          path: update-artifacts/*

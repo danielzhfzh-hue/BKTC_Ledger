@@ -2449,10 +2449,11 @@ $("btnDownloadUpdate").addEventListener("click", async () => {
   }
   if (!confirm(`将安装 v${u.latest}。安装时程序会关闭，并先创建 SQLite 一致性备份；如果新版本未能正常加载数据库，会自动恢复旧版本。现在继续吗？`)) return;
   try {
+    document.body.inert = true;
     setStatus("正在校验并准备更新…");
     await call("install_update", u.asset_url, u.checksum_url, u.asset_name, u.latest);
     setStatus("更新包已验证，程序即将关闭并安装新版本…");
-  } catch (e) { setStatus(String(e), "error"); toast(String(e), "error"); }
+  } catch (e) { document.body.inert = false; setStatus(String(e), "error"); toast(String(e), "error"); }
 });
 
 async function showUpdateResult() {
@@ -2516,7 +2517,8 @@ const QUOTE_FIELD_IDS = {
   status: "quoteStatus", customer: "quoteCustomer",
   contact: "quoteContact", customer_address: "quoteCustomerAddress",
   salesperson: "quoteSalesperson", subject: "quoteSubject", currency: "quoteCurrency",
-  tax_rate: "quoteTax", valid_until: "quoteValidUntil", issuer_name: "quoteIssuerName",
+  tax_rate: "quoteTax", price_basis: "quotePriceBasis",
+  valid_until: "quoteValidUntil", issuer_name: "quoteIssuerName",
   issuer_address: "quoteIssuerAddress", issuer_contact: "quoteIssuerContact", issuer_key: "quoteIssuerKey",
   warranty: "quoteWarranty", incoterm: "quoteIncoterm", ship_to: "quoteShipTo",
   delivery_terms: "quoteDeliveryTerms", description: "quoteDescription",
@@ -2535,6 +2537,11 @@ function quoteCopy(value) {
 function quoteMoney(value) {
   const number = Number(value) || 0;
   return number.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function quotePriceBasisLabel(priceBasis) {
+  const label = priceBasis === "tax_inclusive" ? "含税价" : "未税价";
+  return window.I18N?.t(label) || label;
 }
 
 function quoteSelectValue(element, value) {
@@ -2562,13 +2569,16 @@ function renderQuoteOptions(options, quote = {}) {
   const issuerKey = s(quote.issuer_key) || state.quoteOptions.default_issuer_key || issuers[0]?.key || "";
   quoteSelectValue($("quoteIssuerKey"), issuerKey);
   applyIssuerPreset(issuerKey);
+  const warranty = s(quote.warranty ?? state.quoteOptions.default_warranty ?? "");
+  $("dlQuoteWarranty").innerHTML = [...new Set([warranty, ...(state.quoteOptions.warranty_options || [])].filter(Boolean))]
+    .map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
+  $("quoteWarranty").value = warranty;
   const fillSelect = (id, values) => {
-    const current = s(quote?.[id === "quoteWarranty" ? "warranty" : "incoterm"]);
+    const current = s(quote.incoterm);
     $(id).innerHTML = [...new Set([current, ...(values || [])].filter(Boolean))]
       .map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
     quoteSelectValue($(id), current || (values || [])[0] || "");
   };
-  fillSelect("quoteWarranty", state.quoteOptions.warranty_options);
   fillSelect("quoteIncoterm", state.quoteOptions.incoterm_options);
   renderQuotePaymentPresets(quote);
 }
@@ -2596,7 +2606,7 @@ async function loadQuoteOptions(customer = $("quoteCustomer")?.value || "", lang
     const draft = {
       ...(state.currentQuotation || {}),
       issuer_key: $("quoteIssuerKey")?.value || state.currentQuotation?.issuer_key || "",
-      warranty: $("quoteWarranty")?.value || state.currentQuotation?.warranty || "",
+      warranty: $("quoteWarranty")?.value ?? state.currentQuotation?.warranty ?? "",
       incoterm: $("quoteIncoterm")?.value || state.currentQuotation?.incoterm || "",
     };
     renderQuoteOptions(options, draft);
@@ -2655,17 +2665,31 @@ function readQuoteForm() {
 }
 
 function updateQuoteTotals() {
-  const subtotal = readQuoteItems().reduce(
-    (sum, item) => sum + Number(item.quantity || 0) * Number(item.unit_price || 0), 0
-  );
-  const tax = subtotal * (Number($("quoteTax").value) || 0) / 100;
+  const roundAmount = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+  const lineTotals = readQuoteItems().map((item) => roundAmount(
+    Number(item.quantity || 0) * Number(item.unit_price || 0)
+  ));
+  const enteredTotal = roundAmount(lineTotals.reduce((sum, amount) => sum + amount, 0));
+  const taxRate = Number($("quoteTax").value) || 0;
+  const inclusive = $("quotePriceBasis").value === "tax_inclusive";
+  let subtotal, tax, grandTotal;
+  if (inclusive) {
+    grandTotal = enteredTotal;
+    subtotal = taxRate ? roundAmount(grandTotal * 100 / (100 + taxRate)) : grandTotal;
+    tax = roundAmount(grandTotal - subtotal);
+  } else {
+    subtotal = enteredTotal;
+    tax = roundAmount(subtotal * taxRate / 100);
+    grandTotal = roundAmount(subtotal + tax);
+  }
+  const priceLabel = inclusive ? "含税单价" : "未税单价";
+  $("quotePriceHeader").textContent = window.I18N?.t(priceLabel) || priceLabel;
   $("quoteSubtotal").textContent = quoteMoney(subtotal);
   $("quoteTaxTotal").textContent = quoteMoney(tax);
-  $("quoteGrandTotal").textContent = quoteMoney(subtotal + tax);
+  $("quoteGrandTotal").textContent = quoteMoney(grandTotal);
   document.querySelectorAll("#quoteItemRows tr").forEach((row) => {
-    const qty = Number(row.querySelector('[data-if="quantity"]').value) || 0;
-    const price = Number(row.querySelector('[data-if="unit_price"]').value) || 0;
-    row.querySelector(".quote-item-amount").textContent = quoteMoney(qty * price);
+    const index = Number(row.querySelector(".quote-item-no").textContent) - 1;
+    row.querySelector(".quote-item-amount").textContent = quoteMoney(lineTotals[index] || 0);
   });
 }
 
@@ -2733,7 +2757,8 @@ function applyQuotationToForm(quotation, dirty = false) {
     const element = $(id);
     if (["issuer_key", "issuer_name", "issuer_address", "issuer_contact"].includes(field)
         && !s(quote[field])) continue;
-    const value = quote[field] ?? (field === "tax_rate" ? 13 : "");
+    const value = quote[field] ?? (field === "tax_rate" ? 13
+      : field === "price_basis" ? "tax_exclusive" : "");
     if (element.tagName === "SELECT") quoteSelectValue(element, value);
     else element.value = value;
   }
@@ -2754,7 +2779,7 @@ async function newQuotation() {
     const options = await loadQuoteOptions();
     applyQuotationToForm({
       quote_no: quoteNo, revision_label: "1.0", quote_date: quoteDate,
-      status: "草稿", currency: "RMB", tax_rate: 13,
+      status: "草稿", currency: "RMB", tax_rate: 13, price_basis: "tax_exclusive",
       issuer_key: options?.default_issuer_key || "beijing",
       warranty: options?.default_warranty || "设备验收后12个月或设备到货后15个月",
       incoterm: options?.default_incoterm || "CIP",
@@ -2837,8 +2862,9 @@ async function showQuoteHistory(row) {
     $("quoteHistoryBody").innerHTML = history.length ? history.map((item) => `<tr>
       <td>${esc(item.quote_date)}</td><td>${esc(item.quote_no)}</td><td>${esc(item.status)}</td>
       <td>${esc(item.customer || "—")}</td><td>${esc(item.quantity)} ${esc(item.unit)}</td>
-      <td>${esc(item.currency)}</td><td>${quoteMoney(item.unit_price)}</td><td>${quoteMoney(item.amount)}</td>
-    </tr>`).join("") : '<tr><td colspan="8" class="muted">暂无历史记录</td></tr>';
+      <td>${esc(item.currency)}</td><td>${quotePriceBasisLabel(item.price_basis)}</td>
+      <td>${quoteMoney(item.unit_price)}</td><td>${quoteMoney(item.amount)}</td>
+    </tr>`).join("") : '<tr><td colspan="9" class="muted">暂无历史记录</td></tr>';
     $("quoteHistoryModal").classList.remove("hidden");
   } catch (error) {
     toast(String(error), "error");
@@ -3602,6 +3628,7 @@ function nocDevRowHtml() {
   return `<tr>
     <td><input class="nd-model" list="dlModel" autocomplete="off" placeholder="型号"></td>
     <td><input class="nd-qty" type="number" min="1" step="1" value="1"></td>
+    <td><select class="nd-batch" aria-label="发货批次"></select></td>
     <td><input class="nd-price" type="number" step="any" placeholder="0"></td>
     <td><input class="nd-po" list="dlPo" autocomplete="off"></td>
     <td><select class="nd-free"><option>否</option><option>是</option></select></td>
@@ -3609,22 +3636,72 @@ function nocDevRowHtml() {
   </tr>`;
 }
 
+function nocBatchEntries() {
+  return [...document.querySelectorAll("#nocBatchRows tr")].map((tr) => ({
+    id: tr.dataset.batchId,
+    name: tr.querySelector(".nb-name").value.trim(),
+    shipDate: tr.querySelector(".nb-date").value,
+  }));
+}
+
+function syncNocBatchSelectors() {
+  const batches = nocBatchEntries();
+  const options = batches.map((batch) =>
+    `<option value="${esc(batch.id)}">${esc(batch.name || "（未填写）")}</option>`
+  ).join("");
+  document.querySelectorAll("#nocDevRows .nd-batch").forEach((select) => {
+    const selected = select.value;
+    select.innerHTML = options || '<option value="">请先添加发货批次</option>';
+    select.disabled = !batches.length;
+    select.value = batches.some((batch) => batch.id === selected)
+      ? selected : (batches[0]?.id || "");
+  });
+}
+
+function addNocBatchRow(name, shipDate = "") {
+  const tr = document.createElement("tr");
+  tr.dataset.batchId = newLocalId();
+  tr.innerHTML = `<td><input class="nb-name" autocomplete="off" placeholder="发货批次名" value="${esc(name || "")}"></td>
+    <td><input class="nb-date" type="date" aria-label="出荷日" value="${esc(shipDate || "")}"></td>
+    <td class="noc-del"><button type="button" class="nb-del" title="删除批次">✕</button></td>`;
+  $("nocBatchRows").appendChild(tr);
+  syncNocBatchSelectors();
+  nocUpdateSummary();
+  return tr.dataset.batchId;
+}
+
+function nextNocBatchName() {
+  const existing = new Set(nocBatchEntries().map((batch) => batch.name));
+  let number = 1;
+  while (existing.has(String(number))) number += 1;
+  return String(number);
+}
+
 function nocUpdateSummary() {
   let qty = 0;
   const models = new Set();
+  const batchCounts = new Map(nocBatchEntries().map((batch) => [batch.id, 0]));
   document.querySelectorAll("#nocDevRows tr").forEach((tr) => {
     const q = parseInt(tr.querySelector(".nd-qty").value, 10);
     const m = tr.querySelector(".nd-model").value.trim();
-    if (q > 0) qty += q;
-    if (m) models.add(m);
+    if (m && q > 0) {
+      qty += q;
+      models.add(m);
+      const batchId = tr.querySelector(".nd-batch").value;
+      if (batchCounts.has(batchId)) batchCounts.set(batchId, batchCounts.get(batchId) + q);
+    }
   });
   $("nocDevSummary").textContent = "合计 " + qty + " 台 / " + models.size + " 个型号";
+  $("nocBatchSummary").textContent = nocBatchEntries().map((batch) =>
+    `${batch.name || "（未填写）"}：${batchCounts.get(batch.id) || 0} 台`
+  ).join(" · ");
 }
 
 function addNocDeviceRow() {
   const tr = document.createElement("tr");
   tr.innerHTML = nocDevRowHtml();
   $("nocDevRows").appendChild(tr);
+  syncNocBatchSelectors();
 }
 
 function nocTermRowHtml() {
@@ -3699,7 +3776,12 @@ async function applyQuoteToNocForm(quoteId) {
       const row = $("nocDevRows").lastElementChild;
       row.querySelector(".nd-model").value = s(item.model);
       row.querySelector(".nd-qty").value = Number(item.quantity) || 1;
-      row.querySelector(".nd-price").value = Number(item.unit_price) || 0;
+      const quotedPrice = Number(item.unit_price) || 0;
+      const taxRate = Number(quote.tax_rate) || 0;
+      const untaxedPrice = quote.price_basis === "tax_inclusive" && taxRate
+        ? Math.round((quotedPrice / (1 + taxRate / 100) + Number.EPSILON) * 100) / 100
+        : quotedPrice;
+      row.querySelector(".nd-price").value = untaxedPrice;
     }
     if (!quote.items?.length) addNocDeviceRow();
     $("nocMasterTermTemplate").value = "";
@@ -3731,14 +3813,14 @@ async function openNewOrder() {
   $("nocShipFrom").value = "";
   $("nocShipTo").value = "";
   $("nocNote").value = "";
-  $("nocBatch").value = "1";
-  $("nocShipDate").value = "";
+  $("nocBatchRows").innerHTML = "";
+  $("nocDevRows").innerHTML = "";
+  addNocBatchRow("1");
   $("nocTermRows").innerHTML = "";
   $("nocMasterTermTemplate").value = "";
   $("nocPaymentPreset").value = "";
   addNocTermRow();
   nocTermSummary();
-  $("nocDevRows").innerHTML = "";
   addNocDeviceRow();
   nocUpdateSummary();
   $("nocErrors").classList.add("hidden");
@@ -3757,6 +3839,7 @@ function readNocForm() {
     devices.push({
       model: tr.querySelector(".nd-model").value.trim(),
       qty: parseInt(tr.querySelector(".nd-qty").value, 10),
+      batchId: tr.querySelector(".nd-batch").value,
       price: tr.querySelector(".nd-price").value,
       po: tr.querySelector(".nd-po").value.trim(),
       free: tr.querySelector(".nd-free").value,
@@ -3772,8 +3855,7 @@ function readNocForm() {
     shipFrom: $("nocShipFrom").value.trim(),
     shipTo: $("nocShipTo").value.trim(),
     note: $("nocNote").value.trim(),
-    batchName: $("nocBatch").value.trim() || "1",
-    shipDate: $("nocShipDate").value,
+    batches: nocBatchEntries(),
     sourceQuoteId: $("nocQuoteTemplate").value || "",
     sourceQuoteNo: state._nocQuote && state._nocQuote.quote_id === $("nocQuoteTemplate").value
       ? s(state._nocQuote.quote_no) : "",
@@ -3793,10 +3875,24 @@ function validateNoc(f) {
   if (!/^\d{2}(BS|DS)\d{3}$/.test(f.job)) errs.push("JOB No 格式应为 YYBS### 或 YYDS###：" + (f.job || "（空）"));
   else if (state.data["合同订单"].some((c) => String(c["JOB No"]) === f.job)) errs.push("JOB No 已存在：" + f.job);
   if (!f.customer) errs.push("客户不能为空");
+  const batches = Array.isArray(f.batches) ? f.batches : [];
+  if (!batches.length) errs.push("至少添加 1 条发货批次");
+  const batchNames = new Set();
+  const i18n = (value) => window.I18N?.t(value) || value;
+  batches.forEach((batch, index) => {
+    const name = s(batch.name);
+    if (!name) errs.push(`第 ${index + 1} 条：${i18n("发货批次名称不能为空")}`);
+    else if (batchNames.has(name)) errs.push(`${i18n("发货批次名称重复")}：${name}`);
+    batchNames.add(name);
+  });
+  const batchIds = new Set(batches.map((batch) => batch.id));
   const devs = f.devices.filter((d) => d.model && d.qty > 0);
   if (!devs.length) errs.push("至少添加 1 行设备（型号非空、台数>0）");
   f.devices.forEach((d, i) => {
     if (d.qty > 0 && !d.model) errs.push("第 " + (i + 1) + " 行设备缺少型号");
+    if (d.model && d.qty > 0 && !batchIds.has(d.batchId)) {
+      errs.push(`第 ${i + 1} 行：${i18n("设备行必须选择有效的发货批次")}`);
+    }
   });
   if (f.terms.length) {
     const allowedKinds = new Set(fieldsOf("付款条件").find((field) => field.name === "款类").options);
@@ -3823,7 +3919,7 @@ function commitNewOrder(f) {
   let rid = 0;
   const newId = () => "local-" + ts + "-" + (++rid);
   const job = f.job;
-  const batch = f.batchName;
+  const batchNames = new Map(f.batches.map((batch) => [batch.id, batch.name]));
 
   state.data["合同订单"].push({
     "记录ID": newId(), "JOB No": job, "客户": f.customer, "担当者": f.assist,
@@ -3836,13 +3932,16 @@ function commitNewOrder(f) {
     for (let i = 0; i < d.qty; i++) {
       state.data["设备台账"].push({
         "记录ID": newId(), "JOB No": job, "PO No": d.po, "设备型号": d.model,
-        "未税单价": Number(d.price) || 0, "是否无偿": d.free, "发货批次": batch,
+        "未税单价": Number(d.price) || 0, "是否无偿": d.free,
+        "发货批次": batchNames.get(d.batchId) || "",
       });
     }
   }
-  state.data["发货批次"].push({
-    "记录ID": newId(), "JOB No": job, "发货批次": batch, "出荷日": f.shipDate,
-  });
+  for (const batch of f.batches) {
+    state.data["发货批次"].push({
+      "记录ID": newId(), "JOB No": job, "发货批次": batch.name, "出荷日": batch.shipDate,
+    });
+  }
   if (f.terms.length) {
     for (const t of f.terms) {
       state.data["付款条件"].push({
@@ -3870,8 +3969,37 @@ function commitNewOrder(f) {
 
 $("nocClose").addEventListener("click", closeNewOrder);
 $("nocCancel").addEventListener("click", closeNewOrder);
+$("nocAddBatch").addEventListener("click", () => addNocBatchRow(nextNocBatchName()));
+$("nocBatchRows").addEventListener("input", () => {
+  syncNocBatchSelectors();
+  nocUpdateSummary();
+});
+$("nocBatchRows").addEventListener("click", (e) => {
+  const del = e.target.closest(".nb-del");
+  if (!del) return;
+  const row = del.closest("tr");
+  if (document.querySelectorAll("#nocBatchRows tr").length <= 1) {
+    toast("至少保留 1 条发货批次", "error");
+    return;
+  }
+  const batchId = row.dataset.batchId;
+  const inUse = [...document.querySelectorAll("#nocDevRows tr")].some((device) =>
+    device.querySelector(".nd-model").value.trim()
+      && parseInt(device.querySelector(".nd-qty").value, 10) > 0
+      && device.querySelector(".nd-batch").value === batchId
+  );
+  if (inUse) {
+    toast(window.I18N?.t("该批次已有设备使用，请先调整设备行的批次再删除")
+      || "该批次已有设备使用，请先调整设备行的批次再删除", "error");
+    return;
+  }
+  row.remove();
+  syncNocBatchSelectors();
+  nocUpdateSummary();
+});
 $("nocAddDev").addEventListener("click", () => { addNocDeviceRow(); nocUpdateSummary(); });
 $("nocDevRows").addEventListener("input", nocUpdateSummary);
+$("nocDevRows").addEventListener("change", nocUpdateSummary);
 $("nocDevRows").addEventListener("click", (e) => {
   const del = e.target.closest(".nd-del");
   if (!del) return;

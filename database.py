@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import sqlite3
@@ -26,7 +27,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 import core
 
 
-DATABASE_VERSION = 10
+DATABASE_VERSION = 11
 WORKBOOK_VERSION = 2
 META_SHEET = "_BKTC_META"
 HELP_SHEET = "使用说明"
@@ -165,6 +166,7 @@ def _connect(path):
 
 
 def _create_schema(conn):
+    previous_schema_version = int(conn.execute("PRAGMA user_version").fetchone()[0] or 0)
     audit_was_present = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='_audit_event'"
     ).fetchone() is not None
@@ -230,6 +232,7 @@ def _create_schema(conn):
             "converted_job_no" TEXT NOT NULL DEFAULT '',
             "currency" TEXT NOT NULL DEFAULT 'RMB',
             "tax_rate" REAL NOT NULL DEFAULT 13,
+            "price_basis" TEXT NOT NULL DEFAULT 'tax_exclusive',
             "valid_until" TEXT NOT NULL DEFAULT '',
             "subject" TEXT NOT NULL DEFAULT '',
             "warranty" TEXT NOT NULL DEFAULT '',
@@ -382,6 +385,7 @@ def _create_schema(conn):
         ("issuer_key", "TEXT NOT NULL DEFAULT ''"),
         ("payment_language", "TEXT NOT NULL DEFAULT 'zh'"),
         ("converted_job_no", "TEXT NOT NULL DEFAULT ''"),
+        ("price_basis", "TEXT NOT NULL DEFAULT 'tax_exclusive'"),
     ):
         if field not in quotation_columns:
             conn.execute(f'ALTER TABLE "quotation" ADD COLUMN "{field}" {definition}')
@@ -488,6 +492,26 @@ def _create_schema(conn):
         (str(DATABASE_VERSION),),
     )
     conn.execute(f"PRAGMA user_version = {DATABASE_VERSION}")
+    if audit_was_present and previous_schema_version == 10 and DATABASE_VERSION > 10:
+        latest = conn.execute(
+            "SELECT revision, summary_json FROM _audit_event ORDER BY revision DESC LIMIT 1"
+        ).fetchone()
+        try:
+            legacy_expected_hash = (
+                json.loads(latest["summary_json"]).get("_business_state_hash")
+                if latest else None
+            ) or _meta(conn, "business_state_baseline")
+        except (TypeError, ValueError):
+            legacy_expected_hash = ""
+        legacy_current_hash = _business_state_hash(
+            conn, omitted_columns={"quotation": {"price_basis"}}
+        )
+        if legacy_expected_hash and legacy_expected_hash == legacy_current_hash:
+            _set_meta(conn, "business_state_baseline", _business_state_hash(conn))
+            _set_meta(
+                conn, "business_state_baseline_revision",
+                latest["revision"] if latest else _meta(conn, "revision", "0"),
+            )
     if not audit_was_present or not _meta(conn, "business_state_baseline"):
         _set_meta(conn, "business_state_baseline", _business_state_hash(conn))
     conn.commit()
@@ -706,7 +730,7 @@ def _financial_coverage_rows(data, table):
                           and core.cov_match(record, core.s(device.get("製造番号")), core.s(device.get("发货批次")))),
                          key=lambda device: device["记录ID"])
         weights = [0 if core.s(device.get("是否无偿")) == "是" else float(device.get("未税单价") or 0) for device in covered]
-        total_weight = sum(weights)
+        total_weight = math.fsum(weights)
         last_paid_device = max((index for index, weight in enumerate(weights) if weight > 0), default=-1)
         total_amount = round(float(record.get("含税金额") or 0), 2)
         allocated = 0
@@ -767,8 +791,9 @@ def get_financial_coverage(path, table, job_no="", customer=""):
         conn.close()
 
 
-def _business_state_hash(conn):
+def _business_state_hash(conn, *, omitted_columns=None):
     payload = {}
+    omitted_columns = omitted_columns or {}
     excluded = {"_meta", "_change_log", "_audit_event", "_audit_change", "开票记录_设备关联", "回款记录_设备关联"}
     tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
               if row[0] not in excluded and not row[0].startswith("sqlite_")]
@@ -776,6 +801,7 @@ def _business_state_hash(conn):
         ignored = set(core.DERIVED.get(table, [])) | {"updated_at", "_row_order"}
         if table == "work_item":
             ignored.add("order_id")
+        ignored.update(omitted_columns.get(table, set()))
         columns = [row[1] for row in conn.execute(f"PRAGMA table_info({_q(table)})") if row[1] not in ignored]
         rows = [dict(row) for row in conn.execute(f'SELECT {", ".join(_q(x) for x in columns)} FROM {_q(table)}')]
         payload[table] = sorted(rows, key=lambda row: json.dumps(row, sort_keys=True, ensure_ascii=False, default=str))
@@ -783,11 +809,24 @@ def _business_state_hash(conn):
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _expected_business_state_hash(conn):
+    latest = conn.execute(
+        "SELECT revision, summary_json FROM _audit_event ORDER BY revision DESC LIMIT 1"
+    ).fetchone()
+    baseline_revision = int(_meta(conn, "business_state_baseline_revision", "-1") or -1)
+    if latest and baseline_revision >= int(latest["revision"]):
+        return _meta(conn, "business_state_baseline")
+    try:
+        latest_hash = json.loads(latest["summary_json"]).get("_business_state_hash") if latest else None
+    except (TypeError, ValueError):
+        latest_hash = None
+    return latest_hash or _meta(conn, "business_state_baseline")
+
+
 def _assert_business_state(conn):
     _assert_financial_coverage(conn)
     _assert_work_item_links(conn)
-    latest = conn.execute("SELECT summary_json FROM _audit_event ORDER BY revision DESC LIMIT 1").fetchone()
-    expected = (json.loads(latest[0]).get("_business_state_hash") if latest else None) or _meta(conn, "business_state_baseline")
+    expected = _expected_business_state_hash(conn)
     if expected and expected != _business_state_hash(conn):
         raise DatabaseValidationError([{"severity": "error",
                                         "msg": "业务数据与审计基线不一致，已禁止写入；请核查外部修改或恢复已验证备份"}])
@@ -1115,7 +1154,7 @@ def get_database_info(path):
 QUOTATION_FIELDS = (
     "quote_no", "revision_label", "quote_date", "issuer_name", "issuer_address",
     "issuer_contact", "issuer_key", "customer", "customer_address", "contact", "salesperson",
-    "source_job_no", "currency", "tax_rate", "valid_until", "subject",
+    "source_job_no", "currency", "tax_rate", "price_basis", "valid_until", "subject",
     "warranty", "incoterm", "ship_to", "description", "payment_terms", "payment_language",
     "delivery_terms", "status", "notes",
 )
@@ -1160,15 +1199,16 @@ QUOTATION_FIELD_LABELS = {
     "issuer_contact": "报价方联系方式", "issuer_key": "报价主体", "customer": "客户",
     "customer_address": "客户地址", "contact": "客户联系人",
     "salesperson": "担当者", "source_job_no": "来源 JOB", "currency": "币种",
-    "tax_rate": "税率%", "valid_until": "有效期至", "subject": "报价主题",
+    "tax_rate": "税率%", "price_basis": "价格口径",
+    "valid_until": "有效期至", "subject": "报价主题",
     "warranty": "质保条款", "incoterm": "贸易条款", "ship_to": "交货地点",
     "description": "说明", "payment_terms": "付款条件", "payment_language": "付款条件语言",
     "delivery_terms": "交期", "status": "状态", "notes": "备注",
 }
 QUOTATION_ITEM_LABELS = {
     "line_no": "序号", "model": "型号/项目", "description": "项目说明",
-    "quantity": "数量", "unit": "单位", "unit_price": "未税单价",
-    "amount": "未税金额", "remark": "明细备注",
+    "quantity": "数量", "unit": "单位", "unit_price": "报价单价",
+    "amount": "报价金额", "remark": "明细备注",
 }
 QUOTATION_PAYMENT_LABELS = {
     "line_no": "序号", "kind": "款类", "ratio": "比例%", "days": "账期天数",
@@ -1286,6 +1326,9 @@ def _normalize_quotation(conn, quotation):
     tax_rate = _quote_decimal(quotation.get("tax_rate", 13), "税率", minimum=0)
     if tax_rate > 100:
         raise QuotationValidationError("税率不能大于 100")
+    price_basis = _quote_text(quotation.get("price_basis")).lower() or "tax_exclusive"
+    if price_basis not in {"tax_exclusive", "tax_inclusive"}:
+        raise QuotationValidationError("价格口径必须为未税价或含税价")
     raw_items = quotation.get("items")
     if not isinstance(raw_items, list) or not raw_items:
         raise QuotationValidationError("至少需要一条报价明细")
@@ -1344,6 +1387,7 @@ def _normalize_quotation(conn, quotation):
         "source_job_no": _quote_text(quotation.get("source_job_no")),
         "currency": _quote_text(quotation.get("currency")) or "RMB",
         "tax_rate": float(tax_rate),
+        "price_basis": price_basis,
         "valid_until": valid_until,
         "subject": subject,
         "warranty": _quote_text(quotation.get("warranty")) or (DEFAULT_WARRANTY if is_new else ""),
@@ -1385,14 +1429,26 @@ def _quotation_from_connection(conn, quote_id):
             'ORDER BY "line_no", "payment_item_id"', (quote_id,),
         )
     ]
-    subtotal = sum(Decimal(str(item["amount"] or 0)) for item in result["items"])
-    subtotal = subtotal.quantize(Decimal("0.01"), ROUND_HALF_UP)
-    tax_total = (subtotal * Decimal(str(result["tax_rate"] or 0)) / 100).quantize(
-        Decimal("0.01"), ROUND_HALF_UP
-    )
+    line_total = sum(Decimal(str(item["amount"] or 0)) for item in result["items"])
+    line_total = line_total.quantize(Decimal("0.01"), ROUND_HALF_UP)
+    tax_rate = Decimal(str(result["tax_rate"] or 0))
+    if result["price_basis"] == "tax_inclusive":
+        grand_total = line_total
+        subtotal = (
+            (grand_total * Decimal("100") / (Decimal("100") + tax_rate))
+            .quantize(Decimal("0.01"), ROUND_HALF_UP)
+            if tax_rate else grand_total
+        )
+        tax_total = grand_total - subtotal
+    else:
+        subtotal = line_total
+        tax_total = (subtotal * tax_rate / 100).quantize(
+            Decimal("0.01"), ROUND_HALF_UP
+        )
+        grand_total = subtotal + tax_total
     result["subtotal"] = float(subtotal)
     result["tax_total"] = float(tax_total)
-    result["grand_total"] = float(subtotal + tax_total)
+    result["grand_total"] = float(grand_total)
     return result
 
 
@@ -1433,7 +1489,8 @@ def list_quotations(path, search=""):
                 "quote_date": quote["quote_date"], "customer": quote["customer"],
                 "subject": quote["subject"], "source_job_no": quote["source_job_no"],
                 "converted_job_no": quote["converted_job_no"],
-                "currency": quote["currency"], "status": quote["status"],
+                "currency": quote["currency"], "price_basis": quote["price_basis"],
+                "status": quote["status"],
                 "models": " / ".join(dict.fromkeys(
                     item["model"] for item in quote["items"] if item["model"]
                 )),
@@ -1454,7 +1511,8 @@ def quotation_history(path, customer, model, exclude_quote_id=None):
     try:
         sql = (
             'SELECT q."quote_id", q."quote_no", q."revision_label", q."quote_date", '
-            'q."customer", q."currency", q."tax_rate", q."status", q."source_job_no", '
+            'q."customer", q."currency", q."tax_rate", q."price_basis", '
+            'q."status", q."source_job_no", '
             'i."item_id", i."model", i."description", i."quantity", i."unit", '
             'i."unit_price", i."amount", i."remark" '
             'FROM "quotation" q JOIN "quotation_item" i ON i."quote_id" = q."quote_id" '
@@ -1930,8 +1988,7 @@ def verify_audit_chain(path):
             return {"ok": False, "chain_ok": False, "business_state_ok": None,
                     "relations_ok": None, "checked_events": checked,
                     "error": "审计链尾标记不匹配，可能有记录被删除"}
-        latest = conn.execute("SELECT summary_json FROM _audit_event ORDER BY revision DESC LIMIT 1").fetchone()
-        state_hash = (json.loads(latest[0]).get("_business_state_hash") if latest else None) or _meta(conn, "business_state_baseline")
+        state_hash = _expected_business_state_hash(conn)
         if state_hash and state_hash != _business_state_hash(conn):
             return {"ok": False, "chain_ok": True, "business_state_ok": False,
                     "relations_ok": None, "checked_events": checked,

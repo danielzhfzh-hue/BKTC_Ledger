@@ -256,6 +256,8 @@ def apply_update(state, *, wait_for_exit=_wait_for_exit, launch=subprocess.Popen
     if not os.path.isdir(target) or not os.path.isdir(stage):
         raise FileNotFoundError("升级目录不完整，原程序未更改")
 
+    if state.get("preserve_local"):
+        preserve_local_files(target, stage, state)
     process = None
     moved_old = False
     new_installed = False
@@ -268,6 +270,8 @@ def apply_update(state, *, wait_for_exit=_wait_for_exit, launch=subprocess.Popen
         marker_path = state["health_marker"]
         args = [executable, "--update-health-marker", marker_path,
                 "--update-result-file", result_path]
+        if state.get("database_path"):
+            args.extend(["--database", state["database_path"]])
         process = launch(args, cwd=target)
         deadline = time.monotonic() + health_timeout
         while not os.path.isfile(marker_path) and time.monotonic() < deadline:
@@ -275,10 +279,18 @@ def apply_update(state, *, wait_for_exit=_wait_for_exit, launch=subprocess.Popen
                 break
             time.sleep(0.25)
         if os.path.isfile(marker_path):
+            with open(marker_path, encoding="utf-8") as marker_file:
+                marker = json.load(marker_file)
+            if state.get("version") and marker.get("version") != state["version"]:
+                raise RuntimeError("新版本启动确认的版本号不匹配")
+            if state.get("database_path") and os.path.abspath(marker.get("database_path", "")) != os.path.abspath(state["database_path"]):
+                raise RuntimeError("新版本未加载原数据库，已取消更新")
+            prune_update_backups(state.get("backup_dir"))
             try:
                 _remove_path(previous)
             except OSError:
-                pass
+                _write_json(os.path.join(os.path.dirname(result_path), "update_cleanup.json"),
+                            {"target": target, "previous": previous})
             if state.get("temporary_dir"):
                 shutil.rmtree(state["temporary_dir"], ignore_errors=True)
             if state.get("stage_parent"):
@@ -306,7 +318,10 @@ def apply_update(state, *, wait_for_exit=_wait_for_exit, launch=subprocess.Popen
             message = f"应用升级失败，已恢复旧版本及数据库：{exc}"
             _write_json(result_path, {"ok": False, "message": message})
             old_executable = os.path.join(target, state["executable_relative"])
-            launch([old_executable, "--update-result-file", result_path], cwd=target)
+            old_args = [old_executable, "--update-result-file", result_path]
+            if state.get("database_path"):
+                old_args.extend(["--database", state["database_path"]])
+            launch(old_args, cwd=target)
             if state.get("temporary_dir"):
                 shutil.rmtree(state["temporary_dir"], ignore_errors=True)
             if state.get("stage_parent"):
@@ -356,3 +371,69 @@ def _schedule_helper_cleanup(helper_root):
             start_new_session=True, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
+
+
+LOCAL_DIRECTORIES = {'data', '备份', '搬入依頼書', '搬入依頼书', 'exports', 'output', 'outputs'}
+LOCAL_SUFFIXES = {'.db', '.sqlite', '.sqlite3', '.xlsx', '.xls', '.csv', '.pdf', '.bak'}
+
+
+def validate_program_only(root):
+    """Reject business data in a downloaded program package, before any swap."""
+    for path in Path(root).rglob('*'):
+        relative = path.relative_to(root)
+        if (any(part in LOCAL_DIRECTORIES for part in relative.parts)
+                or path.suffix.lower() in LOCAL_SUFFIXES
+                or path.name in ('config.json', 'release-signing.pem', 'tls.key')
+                or path.name.endswith(('.records.json', '.db-wal', '.db-shm'))):
+            raise ValueError(f'更新包包含本地数据文件，已拒绝：{relative}')
+
+
+def preserve_local_files(target, stage, state):
+    """Run after the old app exits; take a final snapshot including latest WAL."""
+    for path in Path(target).iterdir():
+        if path.name in LOCAL_DIRECTORIES and path.is_dir():
+            shutil.copytree(path, Path(stage) / path.name, dirs_exist_ok=True)
+        elif path.is_file() and (path.suffix.lower() in LOCAL_SUFFIXES
+                                  or path.name == 'config.json'
+                                  or path.name.endswith('.records.json')):
+            shutil.copy2(path, Path(stage) / path.name)
+    snapshot_sqlite(state['database_path'], state['database_backup'])
+    db = Path(state['database_path']).resolve()
+    try:
+        relative = db.relative_to(Path(target).resolve())
+    except ValueError:
+        return
+    staged_db = Path(stage) / relative
+    staged_db.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(state['database_backup'], staged_db)
+    for suffix in ('-wal', '-shm'):
+        Path(str(staged_db) + suffix).unlink(missing_ok=True)
+
+
+def prune_update_backups(directory, keep=10):
+    if not directory:
+        return
+    backups = sorted(Path(directory).glob('*_pre_update_v*.db'), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in backups[keep:]:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def finish_cleanup(config_directory, target):
+    """Retry deletion of the exact previous install if Windows held a file open."""
+    journal = Path(config_directory) / 'update_cleanup.json'
+    if not journal.is_file():
+        return
+    try:
+        state = json.loads(journal.read_text(encoding='utf-8'))
+        previous = os.path.abspath(state['previous'])
+        target = os.path.abspath(target)
+        if state['target'] != target or not previous.startswith(target + '.previous-v'):
+            return
+        if os.path.lexists(previous):
+            _remove_path(previous)
+        journal.unlink()
+    except (OSError, ValueError, KeyError):
+        pass

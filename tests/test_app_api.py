@@ -305,23 +305,13 @@ class ApiMigrationTests(unittest.TestCase):
                 str(user_data / "BKTC_Ledger.xlsx"),
             )
 
-    def test_check_update_exposes_checksum_asset(self):
-        class Response:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                pass
-
-            def geturl(self):
-                return "https://github.com/danielzhfzh-hue/BKTC_Ledger/releases/tag/v9.8.7"
-
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(app.sys, "platform", "darwin"), \
-                mock.patch.object(app.urllib.request, "urlopen", return_value=Response()):
+    def test_check_update_exposes_verified_vps_asset(self):
+        asset = {"version": "9.8.7", "name": "BKTC_Ledger-macOS-arm64.tar.gz",
+                 "url": "https://107.172.82.216/ledger/versions/9.8.7/BKTC_Ledger-macOS-arm64.tar.gz"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(app.update_feed, "latest_asset", return_value=asset):
             result = app.Api(str(Path(tmp) / "ledger.db")).check_update()
-        self.assertEqual(result["asset_name"], "BKTC_Ledger-macOS.tar.gz")
-        self.assertEqual(result["checksum_url"], result["asset_url"] + ".sha256")
+        self.assertTrue(result["has_update"])
+        self.assertEqual(result["asset_url"], asset["url"])
 
     def test_install_update_carries_live_windows_database_not_release_starter(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -343,8 +333,6 @@ class ApiMigrationTests(unittest.TestCase):
             archive = io.BytesIO()
             with zipfile.ZipFile(archive, "w") as package:
                 package.writestr("BKTC_Ledger/BKTC_Ledger.exe", b"new app")
-                package.writestr("BKTC_Ledger/data/BKTC_Ledger.db", b"blank starter")
-                package.writestr("BKTC_Ledger/data/BKTC_Ledger.xlsx", b"blank starter")
             package_bytes = archive.getvalue()
             digest = hashlib.sha256(package_bytes).hexdigest()
             api = app.Api(str(database_path), config_path=str(root / "config.json"))
@@ -360,13 +348,17 @@ class ApiMigrationTests(unittest.TestCase):
                     mock.patch.object(api, "_install_locations", return_value=(
                         str(target), "BKTC_Ledger.exe", "Windows"
                     )), \
+                    mock.patch.object(app.update_feed, "latest_asset", return_value={
+                        "version": "9.8.7", "name": "BKTC_Ledger-Windows-x86_64.zip",
+                        "url": "https://107.172.82.216/ledger/versions/9.8.7/BKTC_Ledger-Windows-x86_64.zip",
+                        "size": len(package_bytes), "sha256": digest}), \
                     mock.patch.object(api, "_download_update_file", side_effect=download), \
                     mock.patch.object(app.subprocess, "Popen") as launch, \
                     mock.patch.object(app.threading, "Timer"):
                 api.install_update(
-                    "https://github.com/danielzhfzh-hue/BKTC_Ledger/releases/download/v1.14.4/BKTC_Ledger-Windows.zip",
-                    "https://github.com/danielzhfzh-hue/BKTC_Ledger/releases/download/v1.14.4/BKTC_Ledger-Windows.zip.sha256",
-                    "BKTC_Ledger-Windows.zip", "1.14.4",
+                    "https://107.172.82.216/ledger/versions/9.8.7/BKTC_Ledger-Windows-x86_64.zip",
+                    "",
+                    "BKTC_Ledger-Windows-x86_64.zip", "9.8.7",
                 )
 
             command = launch.call_args.args[0]

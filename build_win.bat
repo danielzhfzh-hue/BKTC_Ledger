@@ -18,7 +18,7 @@ if not exist .venv ( %PYCMD% -m venv .venv )
 call .venv\Scripts\activate.bat
 python -m pip install -q -U pip
 echo === Install deps ===
-python -m pip install -q pywebview openpyxl pyinstaller
+python -m pip install -q -r requirements.txt pyinstaller
 
 echo === Run reliability tests ===
 python -m unittest discover -s tests -v

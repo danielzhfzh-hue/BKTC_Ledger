@@ -65,6 +65,65 @@ class QuotationWorkbookTests(unittest.TestCase):
         self.assertEqual(sheet["H18"].value, "=E18*G18")
         self.assertEqual(sheet["H18"].data_type, "f")
 
+    def test_summary_layout_matches_the_revised_quotation(self):
+        quote = {
+            "quote_no": "26SHMT1008", "quote_date": "2026-10-08",
+            "incoterm": "DDP Shanghai", "warranty": "2 years warranty after final acceptance",
+            "items": [{"model": "KT1000FA", "description": "Thermal-Wet Local Scrubber",
+                       "quantity": 2, "unit": "台", "unit_price": 260000}],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "quotation.xlsx"
+            quotation.export_quotation_xlsx(quote, output)
+            sheet = load_workbook(output)["Quotation"]
+
+            self.assertEqual(sheet["E18"].number_format, "General")
+            self.assertEqual(sheet["B21"].value, "DDP Shanghai")
+            self.assertEqual(sheet["E21"].value, "=SUM(E18)")
+            self.assertEqual(sheet["F21"].value, "台")
+            self.assertEqual(sheet["E21"].alignment.horizontal, "center")
+            self.assertEqual(sheet["F21"].alignment.horizontal, "center")
+            for cell in sheet[20]:
+                self.assertEqual(cell.border.bottom.style, "double")
+            for cell in sheet[21]:
+                self.assertTrue(cell.border.top is None or cell.border.top.style is None)
+            for cell in sheet[22][:4]:
+                for edge in ("top", "bottom", "left", "right"):
+                    side = getattr(cell.border, edge)
+                    self.assertTrue(side is None or side.style is None)
+            self.assertEqual(sheet.page_setup.fitToWidth, 1)
+            self.assertEqual(sheet.page_setup.fitToHeight, 1)
+
+    def test_long_quotation_is_not_shrunk_to_one_page(self):
+        quote = {"items": [{"model": f"Device-{i}", "quantity": 1,
+                            "unit": "台", "unit_price": 10} for i in range(20)]}
+        sheet = quotation.build_quotation_workbook(quote)["Quotation"]
+
+        self.assertEqual(sheet.page_setup.fitToWidth, 1)
+        self.assertEqual(sheet.page_setup.fitToHeight, 0)
+
+    def test_quantity_summary_uses_only_item_rows_and_preserves_fractions(self):
+        quote = {"items": [
+            {"model": "A", "description": "说明", "quantity": 1.25, "unit": "台", "unit_price": 10},
+            {"model": "B", "quantity": 2, "unit": "台", "unit_price": 20},
+        ]}
+        sheet = quotation.build_quotation_workbook(quote)["Quotation"]
+
+        self.assertEqual(sheet["E18"].value, 1.25)
+        self.assertEqual(sheet["E18"].number_format, "General")
+        self.assertEqual(sheet["E22"].value, "=SUM(E18,E20)")
+        self.assertEqual(sheet["F22"].value, "台")
+
+    def test_quantity_summary_does_not_add_incompatible_units(self):
+        quote = {"items": [
+            {"model": "A", "quantity": 2, "unit": "台", "unit_price": 10},
+            {"model": "B", "quantity": 3, "unit": "套", "unit_price": 20},
+        ]}
+        sheet = quotation.build_quotation_workbook(quote)["Quotation"]
+
+        self.assertIsNone(sheet["E21"].value)
+        self.assertIsNone(sheet["F21"].value)
+
 
 if __name__ == "__main__":
     unittest.main()

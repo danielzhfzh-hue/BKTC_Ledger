@@ -37,8 +37,9 @@ class OrderCenterTests(unittest.TestCase):
 
     def run_js(self, script):
         result = subprocess.run(
-            ["node", "-e", 'const assert = require("node:assert/strict");\n' + script],
-            cwd=ROOT, capture_output=True, text=True,
+            ["node"],
+            input='const assert = require("node:assert/strict");\n' + script,
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 

@@ -109,6 +109,13 @@ def _norm(v, typ):
         return s(v)
     if typ == DATE:
         st = s(v)
+        compact = re.fullmatch(r"(\d{4})(\d{2})(\d{2})", st)
+        if compact:
+            try:
+                parsed = datetime.strptime(st, "%Y%m%d")
+            except ValueError:
+                return st  # 保留非法原文，由业务校验明确报错
+            return parsed.strftime("%Y-%m-%d")
         m = re.match(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})", st)
         if m:
             return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"

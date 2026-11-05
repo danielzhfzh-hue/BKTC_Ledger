@@ -200,7 +200,8 @@ def save_master_record(path, kind, record, *, expected_revision=None,
         rid = _text(record.get(pk))
         natural = _text(record.get(spec["required"][0]))
         if not rid:
-            rid = _stable_id(spec["prefix"], natural.casefold()) if natural else f"{spec['prefix']}-{uuid.uuid4().hex}"
+            rid = (_stable_id(spec["prefix"], natural.casefold())
+                   if natural and kind != "contact" else f"{spec['prefix']}-{uuid.uuid4().hex}")
         old = _row_dict(conn.execute(
             f'SELECT * FROM "{spec["table"]}" WHERE "{pk}"=?', (rid,)
         ).fetchone())

@@ -18,10 +18,6 @@
     <span class="path-chip" title="从数据库导出的 Excel 台账"><i></i>台账 <b id="badgeXlsx" class="no">未生成</b></span>
   </div>
   <div class="erp-global-search"><span>⌕</span><input id="erpGlobalSearch" placeholder="搜索 JOB / 客户 / PO / 制造番号 / 型号…"><div id="erpSearchResults" class="erp-search-results hidden"></div></div>
-  <select id="langSwitch" class="lang-switch" aria-label="界面语言"><option value="zh">中文</option><option value="ja">日本語</option></select>
-  <button id="erpQuickNew" class="header-btn primary">＋ 新建订单</button>
-  <button id="btnQuery" class="header-btn">跨表查询</button>
-  <button id="btnSettings" class="header-btn settings-btn">设置</button>
 </header>
 
 <aside id="erpSidebar" class="erp-sidebar">
@@ -39,10 +35,13 @@
   <button class="erp-nav-item" data-view="财务驾驶舱"><span>▥</span><b>财务驾驶舱</b></button>
   <div class="erp-nav-section">分析与管理</div>
   <button class="erp-nav-item" data-view="跨表查询"><span>⌗</span><b>分析查询</b></button>
+  <button class="erp-nav-item" data-view="预警规则"><span>!</span><b>预警规则</b></button>
   <button class="erp-nav-item" data-view="审计记录"><span>✓</span><b>审计记录</b></button>
   <button class="erp-nav-item" data-view="主数据"><span>◇</span><b>主数据</b></button>
-  <details class="erp-advanced"><summary>高级数据表</summary><button data-view="合同订单">合同订单</button><button data-view="付款条件">付款条件</button><button data-view="预警规则">预警规则</button><button data-view="使用指南">使用指南</button></details>
-  <button class="erp-nav-item erp-nav-bottom" data-view="设置"><span>⚙</span><b>设置</b></button>
+  <div class="erp-nav-bottom">
+    <button class="erp-nav-item" data-view="使用指南"><span>?</span><b>使用指南</b></button>
+    <button class="erp-nav-item" data-view="设置"><span>⚙</span><b>设置</b></button>
+  </div>
 </aside>
 
 <div class="actionbar">
@@ -57,8 +56,6 @@
 <nav id="tabs">
   <button class="tab" data-tab="摘要">摘要</button>
   <button class="tab" data-tab="报价单">报价单</button>
-  <button class="tab" data-tab="合同订单">合同订单</button>
-  <button class="tab" data-tab="付款条件">付款条件</button>
   <button class="tab" data-tab="设备台账">设备台账</button>
   <button class="tab" data-tab="发货批次">发货批次</button>
   <button class="tab" data-tab="开票记录">开票记录</button>
@@ -88,8 +85,8 @@
   </section>
 
   <section id="panel-订单中心" class="panel hidden erp-orders">
-    <div class="erp-page-head compact"><div><div class="eyebrow">ORDER CONTROL TOWER</div><h1>订单中心</h1><p>以一张订单为主线查看设备、发货、开票、回款与完整业务关系。</p></div><div><button id="erpOrderNew" class="primary">＋ 新建订单</button></div></div>
-    <div class="erp-order-layout"><aside class="erp-order-list-pane"><div class="erp-order-list-toolbar"><input id="erpOrderSearch" placeholder="搜索 JOB / 客户 / 型号"><select id="erpOrderStageFilter"><option value="">全部阶段</option></select></div><div id="erpOrderList" class="erp-order-list"></div></aside><article id="erpOrderDetail" class="erp-order-detail"><div class="erp-empty-state"><b>选择一张订单</b><span>查看它从受注到回款的完整生命周期。</span></div></article></div>
+    <div class="erp-page-head compact"><div><div class="eyebrow">ORDER CONTROL TOWER</div><h1>订单中心</h1><p>选中左侧订单后，可编辑订单、维护付款条件或删除订单。</p></div><div class="erp-order-actions"><button id="erpOrderNew" class="primary">＋ 新建订单</button><button id="erpOrderEdit" disabled>编辑订单</button><button id="erpOrderDelete" class="danger" disabled>删除订单</button></div></div>
+    <div class="erp-order-layout"><aside class="erp-order-list-pane"><div class="erp-order-list-toolbar"><input id="erpOrderSearch" placeholder="搜索 JOB / 客户 / 型号"><select id="erpOrderStageFilter"><option value="">全部阶段</option></select><button id="erpOrderBulk">批量维护</button></div><div id="erpOrderList" class="erp-order-list"></div></aside><article id="erpOrderDetail" class="erp-order-detail"><div class="erp-empty-state"><b>选择一张订单</b><span>查看它从受注到回款的完整生命周期。</span></div></article></div>
   </section>
 
   <section id="panel-财务驾驶舱" class="panel hidden erp-finance-page">
@@ -127,6 +124,7 @@
   </section>
 
   <section id="panel-表格" class="panel hidden">
+    <div id="erpOrderBulkHead" class="erp-page-head compact hidden"><div><h1>订单批量维护</h1><p>表格修改后请保存数据库；支持原有筛选、排序、复制、粘贴和 Excel 导出。</p></div><div class="erp-order-actions"><select id="erpOrderBulkTable" aria-label="维护业务表"><option value="合同订单">合同订单</option><option value="付款条件">付款条件</option></select><button id="erpOrderBulkBack">返回订单中心</button></div></div>
     <div class="toolbar">
       <button id="btnClearFilter" title="清除本表的筛选与排序">✕ 清除筛选/排序</button>
       <button id="btnAddRecord" data-act="add" class="primary">＋ 新增记录</button>
@@ -204,6 +202,7 @@
                 <label class="quote-span-two">报价主题<input id="quoteSubject" data-qf="subject" autocomplete="off"></label>
                 <label>币种<select id="quoteCurrency" data-qf="currency"><option>RMB</option><option>USD</option><option>JPY</option><option>EUR</option></select></label>
                 <label>税率 %<input id="quoteTax" data-qf="tax_rate" type="number" min="0" max="100" step="any"></label>
+                <label>价格口径<select id="quotePriceBasis" data-qf="price_basis"><option value="tax_exclusive">未税价</option><option value="tax_inclusive">含税价</option></select></label>
                 <label>有效期至<input id="quoteValidUntil" data-qf="valid_until" autocomplete="off" placeholder="YYYY-MM-DD（可留空）"></label>
               </div>
               <div class="quote-issuer quote-fields">
@@ -218,7 +217,7 @@
               <div class="quote-section-head"><h3>报价明细</h3><button id="btnQuoteAddItem">＋ 添加明细</button></div>
               <div class="quote-items-wrap">
                 <table class="quote-items">
-                  <thead><tr><th>No.</th><th>型号 / 项目</th><th>说明</th><th>数量</th><th>单位</th><th>未税单价</th><th>金额</th><th>备注</th><th></th></tr></thead>
+                  <thead><tr><th>No.</th><th>型号 / 项目</th><th>说明</th><th>数量</th><th>单位</th><th id="quotePriceHeader">未税单价</th><th>金额</th><th>备注</th><th></th></tr></thead>
                   <tbody id="quoteItemRows"></tbody>
                 </table>
               </div>
@@ -232,7 +231,7 @@
             <section class="quote-section">
               <h3>商务条款</h3>
               <div class="quote-fields">
-                <label>质保条款<select id="quoteWarranty" data-qf="warranty"></select></label>
+                <label>质保条款<input id="quoteWarranty" data-qf="warranty" list="dlQuoteWarranty" autocomplete="off" placeholder="手动输入 / 选择历史条款"></label>
                 <label>贸易条款 / Incoterm<select id="quoteIncoterm" data-qf="incoterm"></select></label>
                 <label>送货地点<input id="quoteShipTo" data-qf="ship_to" list="dlShipTo" autocomplete="off"></label>
                 <label>交货期<input id="quoteDeliveryTerms" data-qf="delivery_terms" autocomplete="off"></label>
@@ -255,26 +254,28 @@
       <table>
         <thead><tr><th>要做什么</th><th>在哪个页面</th><th>说明 / 注意</th></tr></thead>
         <tbody>
-          <tr><td>新建订单</td><td>合同订单页「＋ 新建订单」</td>
+          <tr><td>新建订单</td><td>订单中心 →「＋ 新建订单」</td>
               <td>一次填写订单头、设备、发货和付款条件，自动建立六表关联与稳定记录 ID；比逐表添加更可靠。</td></tr>
           <tr><td>制作报价单</td><td>报价单页「＋ 新建」</td>
               <td>报价单可独立建立，也可从模板复制；保存后才能从数据库导出标准报价 XLSX。</td></tr>
           <tr><td>查询历史价格</td><td>报价明细行「历史报价」</td>
               <td>填写客户时按“客户＋型号”查找；客户留空时也可只按型号查找历史价格；当前正在编辑的报价不会重复计入。</td></tr>
-          <tr><td>修改订单</td><td>合同订单</td>
-              <td>筛选 JOB 后直接改单元格；总台数/设备型号是自动列，不用改。</td></tr>
-          <tr><td>录入付款方式</td><td>付款条件 →「录入付款条件」</td>
-              <td>选择 JOB 后一次维护完整条款；客户自动带入，每单比例合计必须 100%。</td></tr>
-          <tr><td>修改付款方式</td><td>付款条件</td>
-              <td>直接改对应行；合同订单页的“付款条件”展示文本会按条款说明自动汇总。</td></tr>
-          <tr><td>添加设备/发货明细</td><td>设备台账 →「录入设备」</td>
+          <tr><td>修改订单</td><td>订单中心 → 选中订单 →「编辑订单」</td>
+              <td>维护订单头全部字段；JOB 改名同步五张子表。总台数、设备型号和付款条件自动汇总，设备型号请到设备台账修改。</td></tr>
+          <tr><td>录入/修改付款方式</td><td>订单中心 → 付款条件 →「编辑付款条件」</td>
+              <td>一次维护当前高亮订单的完整条款；客户自动带入，比例合计必须 100%。已被开票/回款引用的款类受关联保护。</td></tr>
+          <tr><td>删除订单</td><td>订单中心 → 选中订单 →「删除订单」</td>
+              <td>两次确认后删除该订单的全部六表数据；取消不删除，确认后仍需保存数据库。</td></tr>
+          <tr><td>批量维护合同/付款条件</td><td>订单中心 →「批量维护」</td>
+              <td>选择合同订单或付款条件，沿用原表格的筛选、排序、选中行、复制、粘贴、重复和 Excel 导出；修改后保存数据库，可随时返回订单中心。</td></tr>
+          <tr><td>添加设备/发货明细</td><td>设备台账 →「录入/修改设备」</td>
               <td>选择 JOB 后客户自动带入，发货批次只能从该 JOB 已存在的批次中选择；也可填充新建订单生成的待编号设备。</td></tr>
           <tr><td>修改设备/质保时间</td><td>设备台账</td>
-              <td>质保开始日/结束日/质保期、验收状态都在这里改。</td></tr>
+              <td>可直接编辑设备型号和其他字段，也可选择已有设备修改；质保日期输入 YYYYMMDD 或点日历选择，验收状态自动计算。复制 Excel 多格数据后可直接粘贴到表格。</td></tr>
           <tr><td>修改设备属于哪个批次</td><td>设备台账 或 发货批次页「✎ 重命名批次」</td>
               <td><b>批次归属以设备行为准</b>：改设备行的“发货批次”列；改名用发货批次页的「✎ 重命名批次」会自动同步设备/开票/回款。</td></tr>
-          <tr><td>添加发货批次</td><td>发货批次 →「新增发货批次」</td>
-              <td>选择 JOB、填写批次和出荷日，并可勾选同一 JOB 的设备移入；<b>台数/未税合计/含税合计/覆盖番号自动计算</b>。</td></tr>
+          <tr><td>添加发货批次</td><td>新建订单，或发货批次 →「新增发货批次」</td>
+              <td>新建订单时可添加多个批次并填写出荷日；设备明细可选择所属批次，同型号分批时拆分为多行。已有订单也可在发货批次页新增并移入设备。</td></tr>
           <tr><td>修改发货信息（出荷日）</td><td>发货批次</td>
               <td>直接改“出荷日”；台数/金额不要手改，保存时自动重算。</td></tr>
           <tr><td>添加/修改开票</td><td>开票记录 →「新增开票记录」</td>
@@ -392,6 +393,9 @@
       <table class="settings">
         <thead><tr><th style="width:120px">项目</th><th>当前</th><th style="width:220px">操作</th></tr></thead>
         <tbody>
+          <tr><td>界面语言</td>
+              <td><select id="langSwitch" class="lang-switch" aria-label="界面语言"><option value="zh">中文</option><option value="ja">日本語</option></select></td>
+              <td><span class="muted">更改后立即生效</span></td></tr>
           <tr><td>本地数据库</td>
               <td><span id="setStore" class="path">（未选择）</span><br>
                 <input id="setStoreInput" class="path-input" placeholder="也可粘贴 .db / .json 路径"></td>
@@ -421,7 +425,7 @@
          · <b>单一数据源</b>：数据库是唯一权威数据源；展示台账仅供查看。应用导出的可编辑 Excel 可在外部修改，通过差异预览和二次确认后写入数据库。<br>
          · <b>审计记录</b>：新增、删除和实质字段修改与业务数据在同一事务写入；失败保存不会留下审计记录。请先设置正确的“当前操作人”。<br>
          · <b>导出台账</b>：按数据库重写同目录同名 <code>xlsx</code>（导航页 / 未回收管理表 / 各 JOB 页），旧版自动进同目录 <code>备份/</code>（留近 10 份）。<br>
-         · <b>检查更新</b>：联网查 GitHub 最新 Release（仅 push 到 main 还不会产生可更新版本）；有新版可点「下载并安装」。安装前会校验 SHA-256 并创建数据库备份；新版本未能加载数据库时会自动回滚。程序文件夹需允许当前用户写入（未签名，首开仍需 Mac 右键打开 / Windows SmartScreen「仍要运行」）。</p>
+         · <b>检查更新</b>：从 VPS 检查更新；更新前验证发布签名和 SHA-256，并备份本地数据库。更新仅替换程序，新版本加载失败会自动回滚；成功后清理旧程序。程序目录需要可写。</p>
     </div>
   </section>
 </main>
@@ -580,7 +584,7 @@
       <div id="quoteHistorySummary" class="quote-history-summary"></div>
       <div class="quote-history-wrap">
         <table class="quote-history-table">
-          <thead><tr><th>日期</th><th>报价编号</th><th>状态</th><th>客户</th><th>数量</th><th>币种</th><th>未税单价</th><th>金额</th></tr></thead>
+          <thead><tr><th>日期</th><th>报价编号</th><th>状态</th><th>客户</th><th>数量</th><th>币种</th><th>价格口径</th><th>报价单价</th><th>金额</th></tr></thead>
           <tbody id="quoteHistoryBody"></tbody>
         </table>
       </div>
@@ -621,20 +625,22 @@
       </div>
 
       <div class="noc-section">
-        <h4>② 设备明细 → 设备台账（每行一个型号 × 台数；提交后按台数生成占位行）<button id="nocAddDev" type="button" class="noc-mini">＋ 添加型号</button></h4>
-        <table class="noc-dev-table">
-          <thead><tr><th>设备型号</th><th style="width:64px">台数</th><th style="width:110px">未税单价</th><th>PO No</th><th style="width:80px">是否无偿</th><th style="width:36px"></th></tr></thead>
-          <tbody id="nocDevRows"></tbody>
+        <h4>② 发货 → 发货批次<button id="nocAddBatch" type="button" class="noc-mini">＋ 添加发货批次</button></h4>
+        <table class="noc-dev-table noc-batch-table">
+          <thead><tr><th>发货批次名</th><th>出荷日</th><th style="width:40px"></th></tr></thead>
+          <tbody id="nocBatchRows"></tbody>
         </table>
-        <div id="nocDevSummary" class="muted"></div>
+        <div class="muted">每条设备行选择所属批次；同型号需要分批时请拆分为多行。</div>
+        <div id="nocBatchSummary" class="muted"></div>
       </div>
 
       <div class="noc-section">
-        <h4>③ 发货 → 发货批次</h4>
-        <div class="noc-grid">
-          <label>发货批次名 <input id="nocBatch" value="1" autocomplete="off"></label>
-          <label>出荷日 <input id="nocShipDate" type="date"></label>
-        </div>
+        <h4>③ 设备明细 → 设备台账（每行一个型号 × 台数 × 发货批次；同型号分批时请拆分为多行）<button id="nocAddDev" type="button" class="noc-mini">＋ 添加型号</button></h4>
+        <table class="noc-dev-table noc-order-device-table">
+          <thead><tr><th>设备型号</th><th>台数</th><th>发货批次</th><th>未税单价</th><th>PO No</th><th>是否无偿</th><th style="width:36px"></th></tr></thead>
+          <tbody id="nocDevRows"></tbody>
+        </table>
+        <div id="nocDevSummary" class="muted"></div>
       </div>
 
       <div class="noc-section">
@@ -681,6 +687,7 @@
 <datalist id="dlShipTo"></datalist>
 <datalist id="dlPo"></datalist>
 <datalist id="dlKind"></datalist>
+<datalist id="dlQuoteWarranty"></datalist>
 
 <div id="toast" class="toast hidden"></div>
 

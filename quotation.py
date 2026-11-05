@@ -16,6 +16,9 @@ from openpyxl.worksheet.page import PageMargins
 
 THIN = Side(style="thin", color="000000")
 GRID = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+TOTAL_GRID = Border(left=THIN, right=THIN, top=THIN,
+                    bottom=Side(style="double", color="000000"))
+TERMS_GRID = Border(left=THIN, right=THIN, bottom=THIN)
 LABEL_FILL = PatternFill("solid", fgColor="EAF1F7")
 BASE_FONT = Font(name="Arial", size=10, color="1C1C1C")
 TITLE_FONT = Font(name="Arial", size=20, bold=True, color="1C1C1C")
@@ -131,7 +134,13 @@ def build_quotation_workbook(quote):
     _style_row(ws, header_row, fill=LABEL_FILL, font=HEADER_FONT, height=24)
     _merge_set(ws, header_row, 2, header_row, 4, "Item", font=HEADER_FONT,
                alignment=centered, border=GRID, fill=LABEL_FILL)
-    headers = {1: "No.", 5: "Qty.", 6: "Unit", 7: "Price", 8: "Amount", 9: "Remark"}
+    price_basis = quote.get("price_basis") or "tax_exclusive"
+    inclusive = price_basis == "tax_inclusive"
+    headers = {
+        1: "No.", 5: "Qty.", 6: "Unit",
+        7: "Price incl. VAT" if inclusive else "Price excl. VAT",
+        8: "Amount", 9: "Remark",
+    }
     for col, label in headers.items():
         _set(ws, f"{get_column_letter(col)}{header_row}", label,
              font=HEADER_FONT, alignment=centered, border=GRID, fill=LABEL_FILL)
@@ -145,7 +154,7 @@ def build_quotation_workbook(quote):
                    alignment=left, border=GRID)
         _set(ws, f"A{row}", number, alignment=centered, border=GRID)
         _set(ws, f"E{row}", item.get("quantity", 0), alignment=centered,
-             border=GRID, number_format="0.###")
+             border=GRID, number_format="General")
         _set(ws, f"F{row}", item.get("unit", "台"), alignment=centered, border=GRID)
         _set(ws, f"G{row}", item.get("unit_price", 0), alignment=right,
              border=GRID, number_format="#,##0.00")
@@ -163,22 +172,32 @@ def build_quotation_workbook(quote):
             row += 1
 
     total_row = row
-    _style_row(ws, total_row, height=24, font=HEADER_FONT)
+    _style_row(ws, total_row, height=24, font=HEADER_FONT, border=TOTAL_GRID)
     _merge_set(ws, total_row, 2, total_row, 4, "TOTAL", font=HEADER_FONT,
-               alignment=left, border=GRID)
+               alignment=left, border=TOTAL_GRID)
     sum_formula = "+".join(f"H{value}" for value in amount_rows) or "0"
     _set(ws, f"H{total_row}", f"={sum_formula}", font=HEADER_FONT,
-         alignment=right, border=GRID, number_format="#,##0.00", formula=True)
+         alignment=right, border=TOTAL_GRID, number_format="#,##0.00", formula=True)
+    vat_word = "included" if inclusive else "excluded"
     _set(ws, f"I{total_row}",
-         f"VAT {quote.get('tax_rate', 0):g}% excluded" if quote.get("tax_rate") else "",
-         alignment=wrap, border=GRID)
+         f"VAT {quote.get('tax_rate', 0):g}% {vat_word}" if quote.get("tax_rate") else "",
+         alignment=wrap, border=TOTAL_GRID)
 
     terms_row = total_row + 1
-    _style_row(ws, terms_row, height=22)
+    _style_row(ws, terms_row, height=22, border=TERMS_GRID)
     _merge_set(ws, terms_row, 2, terms_row, 4, quote.get("incoterm", ""),
-               alignment=left, border=GRID)
+               alignment=left, border=TERMS_GRID)
+    units = {item.get("unit", "台") for item in quote.get("items") or []}
+    if len(units) == 1 and next(iter(units)):
+        quantities = ",".join(f"E{value}" for value in amount_rows)
+        _set(ws, f"E{terms_row}", f"=SUM({quantities})", alignment=centered,
+             border=TERMS_GRID, number_format="General", formula=True)
+        _set(ws, f"F{terms_row}", next(iter(units)), alignment=centered,
+             border=TERMS_GRID)
     currency_row = terms_row + 1
     _style_row(ws, currency_row, height=22)
+    for col in range(1, 5):
+        ws.cell(currency_row, col).border = Border()
     _merge_set(ws, currency_row, 5, currency_row, 7, quote.get("currency", "RMB"),
                alignment=centered, border=GRID)
     _set(ws, f"H{currency_row}", f"=H{total_row}", alignment=right,
@@ -220,7 +239,7 @@ def build_quotation_workbook(quote):
     ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 0
+    ws.page_setup.fitToHeight = 1 if last_row <= 35 else 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_margins = PageMargins(
         left=0.35, right=0.35, top=0.45, bottom=0.45, header=0.15, footer=0.15

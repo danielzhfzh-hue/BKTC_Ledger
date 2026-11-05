@@ -7,11 +7,30 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import updater
 
 
 class UpdaterTests(unittest.TestCase):
+    def test_windows_wait_checks_process_handle_without_killing_parent(self):
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = mock.Mock()
+        kernel32.OpenProcess.return_value = 123
+        kernel32.WaitForSingleObject.return_value = 0
+        with mock.patch.object(updater.os, "name", "nt"), \
+                mock.patch.object(ctypes, "WinDLL", create=True, return_value=kernel32), \
+                mock.patch.object(updater.os, "kill") as kill:
+            updater._wait_for_exit(456, 5)
+
+        kernel32.OpenProcess.assert_called_once_with(0x00100000, False, 456)
+        kernel32.WaitForSingleObject.assert_called_once_with(123, 5000)
+        kernel32.CloseHandle.assert_called_once_with(123)
+        kill.assert_not_called()
+        self.assertIs(kernel32.OpenProcess.restype, wintypes.HANDLE)
+
     def test_checksum_is_verified_before_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "update.zip"

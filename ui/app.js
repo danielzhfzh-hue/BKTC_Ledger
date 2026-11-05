@@ -66,7 +66,7 @@ function resetGridColumnWidths(table = state.tab) {
 const TAB_HINTS = {
   "合同订单": "本页 = 合同头信息。总台数、设备型号和付款条件文本自动汇总；修改 JOB No 会同步更新六表关联。",
   "付款条件": "点击“录入付款条件”后选择 JOB，一次维护完整付款条款；比例合计须 100%。客户自动带入，已被开票/回款引用的款类不可无关联地删除。",
-  "设备台账": "点击“录入设备”使用独立表单；客户自动带入，发货批次只能选择该 JOB 已存在的批次。宽表保留用于查看和修改既有记录。",
+  "设备台账": "设备型号和其他非自动字段可直接在表格修改；可从 Excel 复制多格数据后粘贴。日期输入 YYYYMMDD，或点日历选择；“录入设备”也可选择已有设备修改。",
   "发货批次": "点击“新增发货批次”填写批次并可勾选同一 JOB 的设备；台数、合计和覆盖番号自动计算。批次改名会同步关联表。",
   "开票记录": "点击“新增开票记录”；款类来自该 JOB 付款条件，覆盖范围只显示该 JOB 的批次/制造番号，覆盖台数和应收状态自动计算。",
   "回款记录": "点击“新增回款记录”；款类来自该 JOB 付款条件，可整批或逐台勾选，批次自动回写，覆盖台数和超期信息自动计算。",
@@ -75,7 +75,7 @@ const TAB_HINTS = {
 const ENTRY_ACTION_LABELS = {
   "合同订单": "＋ 新建订单",
   "付款条件": "＋ 录入付款条件",
-  "设备台账": "＋ 录入设备",
+  "设备台账": "＋ 录入/修改设备",
   "发货批次": "＋ 新增发货批次",
   "开票记录": "＋ 新增开票记录",
   "回款记录": "＋ 新增回款记录",
@@ -83,6 +83,139 @@ const ENTRY_ACTION_LABELS = {
 
 const $ = (id) => document.getElementById(id);
 function s(v) { return v === null || v === undefined ? "" : String(v); }
+
+function parseDateInput(raw) {
+  const text = s(raw).trim();
+  if (!text) return { ok: true, value: "" };
+  let match = text.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (!match) match = text.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/);
+  if (!match) return { ok: false, value: "" };
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > monthDays[month - 1]) {
+    return { ok: false, value: "" };
+  }
+  return { ok: true, value: `${match[1]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
+}
+
+function compactDate(value) { return s(value).slice(0, 10).replace(/-/g, ""); }
+
+function setDateInputValue(input, raw) {
+  const node = typeof input === "string" ? $(input) : input;
+  if (!node) return;
+  const parsed = parseDateInput(raw);
+  node.value = parsed.ok ? parsed.value : "";
+  const proxy = node.closest(".date-entry")?.querySelector(".date-entry-text");
+  if (proxy) {
+    proxy.value = compactDate(node.value);
+    proxy.dataset.lastValid = node.value;
+    proxy.removeAttribute("aria-invalid");
+  }
+}
+
+let activeDatePicker = null;
+document.addEventListener("pointerdown", (event) => {
+  if (!activeDatePicker || activeDatePicker.contains(event.target)) return;
+  const native = activeDatePicker.querySelector(".date-picker-native");
+  activeDatePicker = null;
+  native?.blur();
+}, true);
+
+function enhanceDateInput(native) {
+  if (!(native instanceof HTMLInputElement) || native.type !== "date" || native.dataset.dateEnhanced) return;
+  native.dataset.dateEnhanced = "true";
+  const wrapper = document.createElement("span");
+  wrapper.className = "date-entry";
+  const text = document.createElement("input");
+  text.type = "text";
+  text.className = "date-entry-text";
+  text.inputMode = "numeric";
+  text.autocomplete = "off";
+  text.spellcheck = false;
+  text.placeholder = "YYYYMMDD";
+  text.title = "输入 YYYYMMDD 或日期格式；也可点日历选择";
+  text.value = compactDate(native.value);
+  text.dataset.lastValid = native.value;
+  const picker = document.createElement("button");
+  picker.type = "button";
+  picker.className = "date-entry-button";
+  picker.textContent = "▦";
+  picker.title = "选择日期";
+  picker.setAttribute("aria-label", "选择日期");
+  const parent = native.parentNode;
+  parent.insertBefore(wrapper, native);
+  wrapper.append(text, picker, native);
+  native.classList.add("date-picker-native");
+  native.tabIndex = -1;
+  native.setAttribute("aria-hidden", "true");
+
+  text.addEventListener("input", () => {
+    const parsed = parseDateInput(text.value);
+    if (!parsed.ok) {
+      text.setAttribute("aria-invalid", "true");
+      return;
+    }
+    text.removeAttribute("aria-invalid");
+    if (native.value !== parsed.value) {
+      native.value = parsed.value;
+      text.dataset.lastValid = parsed.value;
+      native.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  text.addEventListener("change", () => {
+    const parsed = parseDateInput(text.value);
+    if (!parsed.ok) {
+      text.value = compactDate(native.value);
+      text.removeAttribute("aria-invalid");
+      toast("日期格式无效，请输入 YYYYMMDD 或使用日历选择。", "error");
+      return;
+    }
+    native.value = parsed.value;
+    text.value = compactDate(parsed.value);
+    text.dataset.lastValid = parsed.value;
+    text.removeAttribute("aria-invalid");
+  });
+  const syncProxy = () => {
+    text.value = compactDate(native.value);
+    text.dataset.lastValid = native.value;
+    text.removeAttribute("aria-invalid");
+  };
+  native.addEventListener("input", syncProxy);
+  native.addEventListener("change", syncProxy);
+  const releasePicker = () => {
+    if (activeDatePicker === wrapper) activeDatePicker = null;
+  };
+  native.addEventListener("input", releasePicker);
+  native.addEventListener("change", releasePicker);
+  native.addEventListener("cancel", releasePicker);
+  picker.addEventListener("click", () => {
+    activeDatePicker = wrapper;
+    try {
+      if (typeof native.showPicker === "function") native.showPicker();
+      else { native.focus(); native.click(); }
+    } catch (_) {
+      native.focus();
+      native.click();
+    }
+  });
+}
+
+function enhanceDateInputs(root = document) {
+  if (root.matches?.('input[type="date"]')) enhanceDateInput(root);
+  root.querySelectorAll?.('input[type="date"]').forEach(enhanceDateInput);
+}
+
+enhanceDateInputs();
+const dateInputObserver = new MutationObserver((mutations) => {
+  for (const mutation of mutations) {
+    for (const node of mutation.addedNodes) {
+      if (node.nodeType === Node.ELEMENT_NODE) enhanceDateInputs(node);
+    }
+  }
+});
+dateInputObserver.observe(document.body, { childList: true, subtree: true });
+
 function coverageValues(value) {
   return s(value).split(/[;；\r\n]+/).map((x) => x.trim()).filter(Boolean);
 }
@@ -717,11 +850,19 @@ function recomputeDerived() {
   }
 }
 
+function selectedRowIndexes(table = state.tab) {
+  if (!state.data?.[table]) return [];
+  return visibleRows(table).filter((ri) => state.selection.has(state.data[table][ri]["记录ID"]));
+}
+
 function renderGrid() {
   const table = state.tab;
   if (!state.schema?.[table] || !state.data) return;
   const fields = fieldsOf(table);
   const all = visibleRows(table);
+  const visibleIds = new Set(all.map((ri) => state.data[table][ri]["记录ID"]));
+  state.selection = new Set([...state.selection].filter((id) => visibleIds.has(id)));
+  if (!visibleIds.has(state.anchor)) state.anchor = null;
   const total = all.length;
   const so = state.sortBy[state.tab] || defaultTableSort(state.tab);
   const cfT = state.colFilters[state.tab] || {};
@@ -759,7 +900,7 @@ function renderGrid() {
   let html = `<tr class="spacer" style="height:${start * ROW_H}px"><td colspan="${ncol}"></td></tr>`;
   html += rows.map((ri) => {
     const rec = state.data[table][ri];
-    const sel = state.selection.has(ri) ? " selected" : "";
+    const sel = state.selection.has(rec["记录ID"]) ? " selected" : "";
     const warn = table === "发货批次" && !Number(rec["台数"] || 0) ? " warn-row" : "";
     const cells = fields.map((f) => {
       const v = val(rec, f.name);
@@ -811,12 +952,13 @@ function renderGrid() {
   if (state.customerFilter) h += `　［跨表客户筛选：${[...state.customerFilter].map(esc).join("、")}］`;
   if (state.jobFilter) h += `　［跨表 JOB 筛选：${[...state.jobFilter].map(esc).join("、")}］`;
   hint.textContent = h;
+  updateMoveInButton();
 }
 
 function applySelectionClasses() {
   document.querySelectorAll("#gridBody tr[data-ri]").forEach((tr) => {
     const ri = Number(tr.dataset.ri);
-    const sel = state.selection.has(ri);
+    const sel = state.selection.has(state.data[state.tab][ri]["记录ID"]);
     tr.classList.toggle("selected", sel);
     const cb = tr.querySelector("td.cb input");
     if (cb) cb.checked = sel;
@@ -829,7 +971,7 @@ let _moveInDefaults = null;
 function updateMoveInButton() {
   const button = $("btnMoveInRequest");
   if (!button) return;
-  const indexes = [...state.selection];
+  const indexes = selectedRowIndexes();
   const valid = state.tab === "发货批次" && indexes.length === 1
     && !!state.data?.["发货批次"]?.[indexes[0]];
   button.disabled = !valid;
@@ -862,8 +1004,8 @@ function renderMoveInDefaults(form) {
     </div>`).join("");
   $("moveInDevices").innerHTML = `
     <div class="move-in-device-row head"><span>機種</span><span>機番</span><span>制番</span><span>PO No</span></div>${rows}`;
-  $("moveInIssueDate").value = s(form.issue_date);
-  $("moveInDate").value = s(form.move_in_date);
+  setDateInputValue("moveInIssueDate", form.issue_date);
+  setDateInputValue("moveInDate", form.move_in_date);
   $("moveInTime").value = s(form.move_in_time);
   $("moveInContact").value = s(form.contact);
   $("moveInCustomer").value = s(form.customer);
@@ -889,16 +1031,17 @@ function closeMoveInModal() {
 }
 
 async function openMoveInRequest() {
-  if (state.tab !== "发货批次" || state.selection.size !== 1) {
+  const indexes = selectedRowIndexes("发货批次");
+  if (state.tab !== "发货批次" || indexes.length !== 1) {
     toast("请在发货批次页恰好选择一个批次", "error");
     return;
   }
+  const shipmentId = state.data["发货批次"][indexes[0]]["记录ID"];
   if (state.dirty) {
     if (!confirm("当前有未保存更改。生成搬入依頼書前需要先保存数据库，是否保存并继续？")) return;
     if (!(await saveCurrent(false))) return;
   }
-  const index = [...state.selection][0];
-  const shipment = state.data["发货批次"][index];
+  const shipment = state.data["发货批次"].find((rec) => rec["记录ID"] === shipmentId);
   if (!shipment || !s(shipment["记录ID"])) {
     toast("所选批次缺少记录ID，请先保存数据库", "error");
     return;
@@ -968,6 +1111,16 @@ $("moveInExport").addEventListener("click", async () => {
   }
 });
 
+function syncContractDeviceModels(job) {
+  const contract = state.data["合同订单"].find((row) => s(row["JOB No"]) === s(job));
+  if (!contract) return;
+  const models = [...new Set(state.data["设备台账"]
+    .filter((row) => s(row["JOB No"]) === s(job))
+    .map((row) => s(row["设备型号"]).trim())
+    .filter(Boolean))].sort();
+  contract["设备型号"] = models.join(";");
+}
+
 function updateRec(table, ri, field, raw, deferRecompute = false) {
   const f = fieldsOf(table).find((x) => x.name === field);
   if (!f || f.derived) return;
@@ -976,7 +1129,18 @@ function updateRec(table, ri, field, raw, deferRecompute = false) {
   let v = raw;
   if (f.type === "number") v = raw === "" ? null : Number(raw);
   else if (f.type === "int") v = raw === "" ? null : Math.round(Number(raw));
+  else if (f.type === "date") {
+    const parsed = parseDateInput(raw);
+    if (!parsed.ok) {
+      toast(`${field} 格式无效，请输入 YYYYMMDD 或使用日历选择。`, "error");
+      return;
+    }
+    v = parsed.value;
+  }
   rec[field] = v;
+  if (table === "设备台账" && field === "设备型号" && previous !== s(v)) {
+    syncContractDeviceModels(rec["JOB No"]);
+  }
   if (table === "合同订单" && field === "JOB No" && previous !== s(v)) {
     for (const child of ["付款条件", "设备台账", "发货批次", "开票记录", "回款记录"]) {
       for (const row of state.data[child]) {
@@ -1043,8 +1207,10 @@ $("gridBody").addEventListener("change", (e) => {
   if (e.target.type === "checkbox" && e.target.closest("td.cb")) {
     const tr = e.target.closest("tr");
     const ri = Number(tr.dataset.ri);
-    if (e.target.checked) state.selection.add(ri);
-    else state.selection.delete(ri);
+    const id = state.data[state.tab][ri]["记录ID"];
+    state.anchor = id;
+    if (e.target.checked) state.selection.add(id);
+    else state.selection.delete(id);
     tr.classList.toggle("selected", e.target.checked);
     updateMoveInButton();
     return;
@@ -1059,15 +1225,18 @@ $("gridBody").addEventListener("change", (e) => {
 });
 
 function selectRow(ri, extend) {
-  if (extend && state.anchor !== null) {
-    const a = state.anchor, b = ri;
+  const rows = visibleRows(state.tab);
+  const b = rows.indexOf(ri);
+  if (b < 0) return;
+  const id = state.data[state.tab][ri]["记录ID"];
+  const a = rows.findIndex((i) => state.data[state.tab][i]["记录ID"] === state.anchor);
+  if (extend && a >= 0) {
     const [lo, hi] = a < b ? [a, b] : [b, a];
-    state.selection = new Set();
-    for (let i = lo; i <= hi; i++) state.selection.add(i);
+    state.selection = new Set(rows.slice(lo, hi + 1).map((i) => state.data[state.tab][i]["记录ID"]));
   } else {
-    state.anchor = ri;
-    if (state.selection.has(ri)) state.selection.delete(ri);
-    else state.selection.add(ri);
+    state.anchor = id;
+    if (state.selection.has(id)) state.selection.delete(id);
+    else state.selection.add(id);
   }
   applySelectionClasses();
 }
@@ -1079,6 +1248,7 @@ $("gridWrap").addEventListener("scroll", () => {
 
 $("gridBody").addEventListener("mousedown", (e) => {
   if (e.target.closest("td.cb") || e.target.tagName === "INPUT" || e.target.tagName === "SELECT"
+      || e.target.closest(".date-entry")
       || e.target.closest("td.date-cell.empty") || e.target.closest(".coverage-picker")) return;
   const tr = e.target.closest("tr");
   if (!tr) return;
@@ -1099,12 +1269,16 @@ $("gridBody").addEventListener("click", (e) => {
   const field = td.dataset.datefield;
   td.classList.remove("empty");
   td.innerHTML = `<input type="date" data-f="${esc(field)}" value="">`;
-  td.querySelector("input").focus();
+  enhanceDateInputs(td);
+  td.querySelector(".date-entry-text")?.focus();
 });
 $("gridBody").addEventListener("focusout", (e) => {
   const inp = e.target;
-  if (inp.tagName === "INPUT" && inp.type === "date" && inp.value === "") {
-    const td = inp.closest("td.date-cell");
+  const wrapper = inp.closest(".date-entry");
+  if (wrapper && wrapper.contains(e.relatedTarget)) return;
+  const native = inp.type === "date" ? inp : wrapper?.querySelector("input[type=\"date\"]");
+  if (native && native.value === "") {
+    const td = native.closest("td.date-cell");
     if (td && !td.classList.contains("empty")) {
       td.classList.add("empty");
       td.innerHTML = `<span class="date-ph" title="点击设置日期">—</span>`;
@@ -1120,7 +1294,7 @@ document.querySelectorAll(".toolbar [data-act]").forEach((b) => {
       if (table === "合同订单") openNewOrder();
       else openEntryModal(table);
     } else if (act === "del") {
-      const idxs = [...state.selection].sort((a, b) => b - a);
+      const idxs = selectedRowIndexes(table).sort((a, b) => b - a);
       if (!idxs.length) { toast("请先选择要删除的行", "error"); return; }
       if (table === "合同订单") { tryCascadeDelete(idxs); return; }
       for (const i of idxs) state.data[table].splice(i, 1);
@@ -1129,13 +1303,13 @@ document.querySelectorAll(".toolbar [data-act]").forEach((b) => {
       markAuditAction("delete_row");
       recomputeDerived(); renderGrid(); renderCounts();
     } else if (act === "dup") {
-      const idxs = [...state.selection].sort((a, b) => a - b);
+      const idxs = selectedRowIndexes(table);
       if (!idxs.length) { toast("请先选择要重复的行", "error"); return; }
       const news = [];
       for (const i of idxs) news.push({ ...state.data[table][i], "记录ID": newLocalId() });
-      const at = idxs.length ? idxs[idxs.length - 1] + 1 : state.data[table].length;
+      const at = Math.max(...idxs) + 1;
       state.data[table].splice(at, 0, ...news);
-      state.selection = new Set(news.map((_, k) => at + k));
+      state.selection = new Set(news.map((rec) => rec["记录ID"]));
       state.dirty = true;
       markAuditAction("duplicate_row");
       recomputeDerived(); renderGrid(); renderCounts();
@@ -1182,7 +1356,7 @@ function tryCascadeDelete(idxs) {
 
 function renameBatch() {
   const table = "发货批次";
-  const idxs = [...state.selection];
+  const idxs = selectedRowIndexes("发货批次");
   if (!idxs.length) { toast("请先选择要重命名的批次行", "error"); return; }
   const rec = state.data[table][idxs[0]];
   const job = String(rec["JOB No"] || "");
@@ -1228,7 +1402,7 @@ function renameBatch() {
 
 function splitBatch() {
   const table = "发货批次";
-  const idxs = [...state.selection];
+  const idxs = selectedRowIndexes("发货批次");
   if (!idxs.length) { toast("请先选择要拆分的批次行", "error"); return; }
   const rec = state.data[table][idxs[0]];
   const job = s(rec["JOB No"]), src = s(rec["发货批次"]);
@@ -1248,7 +1422,7 @@ function splitBatch() {
   let n = 1; while (existing.has(String(n))) n++;
   $("splitTitle").textContent = `拆分 ${job} 批次「${src}」（共 ${devIdxs.length} 台）→ 勾选要移出的设备`;
   $("splitTarget").value = String(n);
-  $("splitShipDate").value = s(rec["出荷日"]);
+  setDateInputValue("splitShipDate", rec["出荷日"]);
   $("splitDevList").innerHTML = Object.entries(groups).map(([m, list]) => {
     const rows = list.map((i) => {
       const d = state.data["设备台账"][i];
@@ -1811,12 +1985,13 @@ async function qbDoExport() {
     return call("open_path", r.path);
   }).catch((e) => { setStatus(String(e), "error"); toast(String(e), "error"); });
 }
-$("btnQuery").addEventListener("click", () => {
-  ["摘要", "表格", "报价单", "使用指南", "预警规则", "审计记录", "设置"].forEach((p) => $("panel-" + p).classList.add("hidden"));
+window.openQueryView = () => {
+  document.querySelectorAll("main > .panel").forEach((panel) => panel.classList.add("hidden"));
   $("panel-跨表查询").classList.remove("hidden");
-  document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".tab, .erp-nav-item").forEach((b) => b.classList.remove("active"));
+  document.querySelector('[data-view="跨表查询"]')?.classList.add("active");
   openQueryBuilder();
-});
+};
 $("qbBase").addEventListener("change", () => {
   renderQueryBuilder();
   if (VIRTUAL_QUERY_SCHEMAS[$("qbBase").value]) {
@@ -1847,7 +2022,7 @@ $("qbFilters").addEventListener("change", (e) => {
 });
 
 function copySelection(table) {
-  const idxs = [...state.selection].sort((a, b) => a - b);
+  const idxs = selectedRowIndexes(table);
   if (!idxs.length) { toast("请先选择行（点击行号区域）", "error"); return; }
   const fields = fieldsOf(table).map((f) => f.name);
   const lines = [fields.join("\t")];
@@ -1885,33 +2060,52 @@ function pasteGrid(table, row0, col0, text) {
     headerMap = first.map((x) => fields.find((f) => f.name === x)?.name || null);
     rows.shift();
   }
-  let r = row0;
-  for (const row of rows) {
-    if (!state.data[table][r]) {
-      const ctx = currentContext();
+  if (!rows.length) return;
+  const displayed = visibleRows(table);
+  const start = displayed.indexOf(row0);
+  if (start < 0) return;
+  const targets = displayed.slice(start);
+  const ctx = currentContext();
+  let invalidDateCount = 0, pastedCellCount = 0;
+  for (const [offset, row] of rows.entries()) {
+    const mapped = row.map((value, column) => ({
+      value,
+      field: headerMap
+        ? (headerMap[column] ? fields.find((f) => f.name === headerMap[column]) : null)
+        : fields[col0 - 1 + column],
+    })).filter(({ field }) => field && !field.derived);
+    const writable = mapped.filter(({ field, value }) => {
+      if (field.type === "date" && !parseDateInput(value).ok) {
+        invalidDateCount += 1;
+        return false;
+      }
+      return true;
+    });
+    if (!writable.length) continue;
+    let r = targets[offset];
+    if (r === undefined) {
       const rec = { "记录ID": newLocalId() };
       if (ctx.job) rec["JOB No"] = ctx.job;
       if (table === "合同订单" && ctx.customer) rec["客户"] = ctx.customer;
       state.data[table].push(rec);
       r = state.data[table].length - 1;
     }
-    for (let c = 0; c < row.length; c++) {
-      let field;
-      if (headerMap) {
-        if (!headerMap[c]) continue;
-        field = fields.find((f) => f.name === headerMap[c]);
-      } else {
-        field = fields[col0 - 1 + c];
-      }
-      if (!field || field.derived) continue;
-      updateRec(table, r, field.name, row[c], true);
+    for (const { field, value } of writable) {
+      updateRec(table, r, field.name, value, true);
+      pastedCellCount += 1;
     }
-    r += 1;
+  }
+  if (!pastedCellCount) {
+    toast(invalidDateCount
+      ? `未粘贴：${invalidDateCount} 个日期格式无效，请使用 YYYYMMDD 或日期选择器。`
+      : "没有可写入的字段", "error");
+    return;
   }
   state.dirty = true;
   markAuditAction("paste_rows");
   recomputeDerived(); renderGrid(); renderCounts();
-  toast(`已粘贴 ${rows.length} 行`);
+  toast(`已粘贴 ${rows.length} 行${invalidDateCount ? `，跳过 ${invalidDateCount} 个格式无效的日期单元格` : ""}`,
+    invalidDateCount ? "error" : "ok");
 }
 
 $("btnClearFilter").addEventListener("click", () => {
@@ -2256,7 +2450,7 @@ $("btnEditableImport").addEventListener("click", async () => {
 });
 
 async function refreshWithFeedback(store) {
-  if (state._saving) return toast("正在保存或切换数据库，请稍后再试", "error");
+  if (state._saving || state._quoteSaving) return toast("正在保存或切换数据库，请稍后再试", "error");
   if ((state.dirty || state.quoteDirty) && !confirm("当前有未保存更改。切换数据库会放弃这些更改，确定继续吗？")) return;
   state._saving = true;
   const previousInert = document.body.inert;
@@ -2412,13 +2606,14 @@ $("btnAuditExport").addEventListener("click", async () => {
   }
 });
 
-$("btnSettings").addEventListener("click", () => {
-  ["摘要", "表格", "报价单", "使用指南", "预警规则", "审计记录", "跨表查询"].forEach((p) => $("panel-" + p).classList.add("hidden"));
+window.openSettingsView = () => {
+  document.querySelectorAll("main > .panel").forEach((panel) => panel.classList.add("hidden"));
   $("panel-设置").classList.remove("hidden");
-  document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".tab, .erp-nav-item").forEach((b) => b.classList.remove("active"));
+  document.querySelector('[data-view="设置"]')?.classList.add("active");
   $("setVersion").textContent = "v" + state.version;
   $("setOperatorName").value = state.operatorName || "";
-});
+};
 
 $("btnCheckUpdate").addEventListener("click", async () => {
   $("updateInfo").textContent = "检查中…";
@@ -2447,12 +2642,12 @@ $("btnDownloadUpdate").addEventListener("click", async () => {
   if (state._saving || state.dirty || state.quoteDirty) {
     return toast("请先保存当前订单和报价单修改，再安装更新", "error");
   }
-  if (!confirm(`将安装 v${u.latest}。安装时程序会关闭，并先创建 SQLite 一致性备份；如果新版本未能正常加载数据库，会自动恢复旧版本。现在继续吗？`)) return;
   try {
+    document.body.inert = true;
     setStatus("正在校验并准备更新…");
     await call("install_update", u.asset_url, u.checksum_url, u.asset_name, u.latest);
     setStatus("更新包已验证，程序即将关闭并安装新版本…");
-  } catch (e) { setStatus(String(e), "error"); toast(String(e), "error"); }
+  } catch (e) { document.body.inert = false; setStatus(String(e), "error"); toast(String(e), "error"); }
 });
 
 async function showUpdateResult() {
@@ -2516,7 +2711,8 @@ const QUOTE_FIELD_IDS = {
   status: "quoteStatus", customer: "quoteCustomer",
   contact: "quoteContact", customer_address: "quoteCustomerAddress",
   salesperson: "quoteSalesperson", subject: "quoteSubject", currency: "quoteCurrency",
-  tax_rate: "quoteTax", valid_until: "quoteValidUntil", issuer_name: "quoteIssuerName",
+  tax_rate: "quoteTax", price_basis: "quotePriceBasis",
+  valid_until: "quoteValidUntil", issuer_name: "quoteIssuerName",
   issuer_address: "quoteIssuerAddress", issuer_contact: "quoteIssuerContact", issuer_key: "quoteIssuerKey",
   warranty: "quoteWarranty", incoterm: "quoteIncoterm", ship_to: "quoteShipTo",
   delivery_terms: "quoteDeliveryTerms", description: "quoteDescription",
@@ -2535,6 +2731,11 @@ function quoteCopy(value) {
 function quoteMoney(value) {
   const number = Number(value) || 0;
   return number.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function quotePriceBasisLabel(priceBasis) {
+  const label = priceBasis === "tax_inclusive" ? "含税价" : "未税价";
+  return window.I18N?.t(label) || label;
 }
 
 function quoteSelectValue(element, value) {
@@ -2562,13 +2763,16 @@ function renderQuoteOptions(options, quote = {}) {
   const issuerKey = s(quote.issuer_key) || state.quoteOptions.default_issuer_key || issuers[0]?.key || "";
   quoteSelectValue($("quoteIssuerKey"), issuerKey);
   applyIssuerPreset(issuerKey);
+  const warranty = s(quote.warranty ?? state.quoteOptions.default_warranty ?? "");
+  $("dlQuoteWarranty").innerHTML = [...new Set([warranty, ...(state.quoteOptions.warranty_options || [])].filter(Boolean))]
+    .map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
+  $("quoteWarranty").value = warranty;
   const fillSelect = (id, values) => {
-    const current = s(quote?.[id === "quoteWarranty" ? "warranty" : "incoterm"]);
+    const current = s(quote.incoterm);
     $(id).innerHTML = [...new Set([current, ...(values || [])].filter(Boolean))]
       .map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
     quoteSelectValue($(id), current || (values || [])[0] || "");
   };
-  fillSelect("quoteWarranty", state.quoteOptions.warranty_options);
   fillSelect("quoteIncoterm", state.quoteOptions.incoterm_options);
   renderQuotePaymentPresets(quote);
 }
@@ -2596,7 +2800,7 @@ async function loadQuoteOptions(customer = $("quoteCustomer")?.value || "", lang
     const draft = {
       ...(state.currentQuotation || {}),
       issuer_key: $("quoteIssuerKey")?.value || state.currentQuotation?.issuer_key || "",
-      warranty: $("quoteWarranty")?.value || state.currentQuotation?.warranty || "",
+      warranty: $("quoteWarranty")?.value ?? state.currentQuotation?.warranty ?? "",
       incoterm: $("quoteIncoterm")?.value || state.currentQuotation?.incoterm || "",
     };
     renderQuoteOptions(options, draft);
@@ -2655,17 +2859,31 @@ function readQuoteForm() {
 }
 
 function updateQuoteTotals() {
-  const subtotal = readQuoteItems().reduce(
-    (sum, item) => sum + Number(item.quantity || 0) * Number(item.unit_price || 0), 0
-  );
-  const tax = subtotal * (Number($("quoteTax").value) || 0) / 100;
+  const roundAmount = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+  const lineTotals = readQuoteItems().map((item) => roundAmount(
+    Number(item.quantity || 0) * Number(item.unit_price || 0)
+  ));
+  const enteredTotal = roundAmount(lineTotals.reduce((sum, amount) => sum + amount, 0));
+  const taxRate = Number($("quoteTax").value) || 0;
+  const inclusive = $("quotePriceBasis").value === "tax_inclusive";
+  let subtotal, tax, grandTotal;
+  if (inclusive) {
+    grandTotal = enteredTotal;
+    subtotal = taxRate ? roundAmount(grandTotal * 100 / (100 + taxRate)) : grandTotal;
+    tax = roundAmount(grandTotal - subtotal);
+  } else {
+    subtotal = enteredTotal;
+    tax = roundAmount(subtotal * taxRate / 100);
+    grandTotal = roundAmount(subtotal + tax);
+  }
+  const priceLabel = inclusive ? "含税单价" : "未税单价";
+  $("quotePriceHeader").textContent = window.I18N?.t(priceLabel) || priceLabel;
   $("quoteSubtotal").textContent = quoteMoney(subtotal);
   $("quoteTaxTotal").textContent = quoteMoney(tax);
-  $("quoteGrandTotal").textContent = quoteMoney(subtotal + tax);
+  $("quoteGrandTotal").textContent = quoteMoney(grandTotal);
   document.querySelectorAll("#quoteItemRows tr").forEach((row) => {
-    const qty = Number(row.querySelector('[data-if="quantity"]').value) || 0;
-    const price = Number(row.querySelector('[data-if="unit_price"]').value) || 0;
-    row.querySelector(".quote-item-amount").textContent = quoteMoney(qty * price);
+    const index = Number(row.querySelector(".quote-item-no").textContent) - 1;
+    row.querySelector(".quote-item-amount").textContent = quoteMoney(lineTotals[index] || 0);
   });
 }
 
@@ -2733,8 +2951,10 @@ function applyQuotationToForm(quotation, dirty = false) {
     const element = $(id);
     if (["issuer_key", "issuer_name", "issuer_address", "issuer_contact"].includes(field)
         && !s(quote[field])) continue;
-    const value = quote[field] ?? (field === "tax_rate" ? 13 : "");
+    const value = quote[field] ?? (field === "tax_rate" ? 13
+      : field === "price_basis" ? "tax_exclusive" : "");
     if (element.tagName === "SELECT") quoteSelectValue(element, value);
+    else if (element.type === "date") setDateInputValue(element, value);
     else element.value = value;
   }
   renderQuoteItems(quote.items);
@@ -2754,7 +2974,7 @@ async function newQuotation() {
     const options = await loadQuoteOptions();
     applyQuotationToForm({
       quote_no: quoteNo, revision_label: "1.0", quote_date: quoteDate,
-      status: "草稿", currency: "RMB", tax_rate: 13,
+      status: "草稿", currency: "RMB", tax_rate: 13, price_basis: "tax_exclusive",
       issuer_key: options?.default_issuer_key || "beijing",
       warranty: options?.default_warranty || "设备验收后12个月或设备到货后15个月",
       incoterm: options?.default_incoterm || "CIP",
@@ -2779,18 +2999,36 @@ async function openQuotation(quoteId) {
 }
 
 async function saveQuotation(silent = false) {
-  if (!state.currentQuotation || state._quoteSaving) return false;
+  if (!state.currentQuotation || state._quoteSaving || state._saving) return false;
+  const current = state.currentQuotation;
+  const storePath = state.storePath;
+  const snapshot = quoteCopy(readQuoteForm());
   state._quoteSaving = true;
   $("btnQuoteSave").disabled = true;
   try {
     if (!silent) setStatus("正在校验并保存报价单…");
-    const result = await call("save_quotation", readQuoteForm());
+    const result = await call("save_quotation", snapshot);
+    if (state.storePath !== storePath) return false;
     applyBackendState(result);
-    applyQuotationToForm(result.quotation, false);
+    if (state.currentQuotation !== current) {
+      await loadQuotations($("quoteSearch").value.trim());
+      return false;
+    }
+    const changed = JSON.stringify(readQuoteForm()) !== JSON.stringify(snapshot);
+    if (changed) {
+      // Accept the saved identity without replacing input entered after submission.
+      state.currentQuotation = quoteCopy(result.quotation);
+      setQuoteDirty(true);
+    } else {
+      applyQuotationToForm(result.quotation, false);
+    }
+    const saved = state.currentQuotation;
     await loadQuotations($("quoteSearch").value.trim());
-    setStatus(`报价单已保存：${result.quotation.quote_no}（数据库修订 ${result.revision}）`);
-    if (!silent) toast("报价单已保存并写入审计记录", "ok");
-    return true;
+    if (state.currentQuotation !== saved) return false;
+    const notice = state.quoteDirty ? "；后续修改已保留，请再次保存" : "";
+    setStatus(`报价单已保存：${result.quotation.quote_no}（数据库修订 ${result.revision}）${notice}`);
+    if (!silent) toast(`本次提交已保存并写入审计记录${notice}`, "ok");
+    return !state.quoteDirty;
   } catch (error) {
     setStatus(String(error), "error");
     toast(String(error), "error");
@@ -2837,8 +3075,9 @@ async function showQuoteHistory(row) {
     $("quoteHistoryBody").innerHTML = history.length ? history.map((item) => `<tr>
       <td>${esc(item.quote_date)}</td><td>${esc(item.quote_no)}</td><td>${esc(item.status)}</td>
       <td>${esc(item.customer || "—")}</td><td>${esc(item.quantity)} ${esc(item.unit)}</td>
-      <td>${esc(item.currency)}</td><td>${quoteMoney(item.unit_price)}</td><td>${quoteMoney(item.amount)}</td>
-    </tr>`).join("") : '<tr><td colspan="8" class="muted">暂无历史记录</td></tr>';
+      <td>${esc(item.currency)}</td><td>${quotePriceBasisLabel(item.price_basis)}</td>
+      <td>${quoteMoney(item.unit_price)}</td><td>${quoteMoney(item.amount)}</td>
+    </tr>`).join("") : '<tr><td colspan="9" class="muted">暂无历史记录</td></tr>';
     $("quoteHistoryModal").classList.remove("hidden");
   } catch (error) {
     toast(String(error), "error");
@@ -2854,6 +3093,7 @@ $("btnQuoteEmptyNew").addEventListener("click", newQuotation);
 $("btnQuoteSave").addEventListener("click", () => saveQuotation(false));
 $("btnQuoteExport").addEventListener("click", exportQuotation);
 $("btnQuoteDelete").addEventListener("click", async () => {
+  if (state._quoteSaving) return toast("正在保存报价单，请稍后再删除", "error");
   if (!state.currentQuotation?.quote_id) return toast("当前报价尚未保存，无需删除", "error");
   if (!confirm(`确定删除报价 ${state.currentQuotation.quote_no}？删除会写入审计记录。`)) return;
   try {
@@ -2868,12 +3108,18 @@ $("btnQuoteDelete").addEventListener("click", async () => {
 $("btnQuoteTemplate").addEventListener("click", async () => {
   if (!state.currentQuotation) return toast("请先打开一份已保存报价作为模板", "error");
   if (state.quoteDirty && !confirm("当前报价有未保存更改，确定从当前内容复制模板吗？")) return;
+  const current = state.currentQuotation;
+  const quoteDate = quoteToday();
   try {
-    const clone = quoteCopy(state.currentQuotation);
+    const quoteNo = await call("suggest_quotation_number", quoteDate);
+    if (state.currentQuotation !== current) return;
+    const clone = readQuoteForm();
     clone.quote_id = "";
     clone.source_job_no = "";
-    clone.quote_no = await call("suggest_quotation_number", quoteToday());
-    clone.quote_date = quoteToday();
+    clone.items = clone.items.map((item) => ({ ...item, item_id: newLocalId() }));
+    clone.payment_items = clone.payment_items.map((item) => ({ ...item, payment_item_id: newLocalId() }));
+    clone.quote_no = quoteNo;
+    clone.quote_date = quoteDate;
     clone.valid_until = "";
     clone.delivery_terms = "";
     applyQuotationToForm(clone, true);
@@ -2883,9 +3129,10 @@ $("btnQuoteTemplate").addEventListener("click", async () => {
   }
 });
 $("btnQuoteAddItem").addEventListener("click", () => {
-  const draft = readQuoteForm();
-  draft.items.push({ quantity: 1, unit: "台", unit_price: 0 });
-  applyQuotationToForm(draft, true);
+  const items = readQuoteItems();
+  items.push({ quantity: 1, unit: "台", unit_price: 0 });
+  renderQuoteItems(items);
+  setQuoteDirty(true);
   $("quoteItemRows").lastElementChild?.querySelector('[data-if="model"]')?.focus();
 });
 $("quoteList").addEventListener("click", (event) => {
@@ -2957,8 +3204,9 @@ document.addEventListener("keydown", (event) => {
 
 // ========== 各业务表独立录入 modal ==========
 const ENTRY_TITLES = {
+  "合同订单": "编辑订单",
   "付款条件": "录入付款条件",
-  "设备台账": "录入设备",
+  "设备台账": "新增或修改设备",
   "发货批次": "新增发货批次",
   "开票记录": "新增开票记录",
   "回款记录": "新增回款记录",
@@ -2989,7 +3237,7 @@ function entryJobSection(job, title = "① 关联订单") {
   return `<div class="entry-section">
     <h4>${esc(title)}</h4>
     <div class="entry-grid">
-      <label>JOB No<select id="entryJob">${entryJobOptions(job)}</select></label>
+      <label>JOB No<select id="entryJob" ${state._entry?.returnToOrder ? "disabled" : ""}>${entryJobOptions(job)}</select></label>
       <label>客户（自动带入）<input id="entryCustomer" readonly value="${esc(customerForJob(job))}" placeholder="选择 JOB 后自动显示"></label>
     </div>
   </div>`;
@@ -3005,6 +3253,46 @@ function entryPaymentTermRow(rec = {}) {
     <td><input class="et-desc" value="${esc(val(rec, "说明"))}" placeholder="条款说明"></td>
     <td class="entry-term-del"><button type="button" data-entry-act="del-term" title="删除本条">✕</button></td>
   </tr>`;
+}
+
+function renderContractEntry() {
+  const record = state.data["合同订单"].find((row) => s(row["记录ID"]) === state._entry.recordId);
+  const lists = { "客户": "dlCustomer", "担当者": "dlAssist", "发货方式": "dlShipMethod", "发货地点": "dlShipFrom", "送货地点": "dlShipTo" };
+  const fields = fieldsOf("合同订单").map((field) => {
+    const value = val(record, field.name);
+    const attrs = `data-contract-field="${esc(field.name)}" ${field.derived ? "readonly" : ""}`;
+    const input = GRID_WRAP_FIELDS.has(field.name)
+      ? `<textarea ${attrs} rows="2">${esc(value)}</textarea>`
+      : `<input ${attrs} type="${field.type === "date" ? "date" : "text"}" value="${esc(value)}" ${lists[field.name] ? `list="${lists[field.name]}"` : ""}>`;
+    return `<label ${GRID_WRAP_FIELDS.has(field.name) ? 'class="full"' : ""}>${esc(field.name)}${field.derived ? "（自动）" : ""}${input}</label>`;
+  }).join("");
+  return `<div class="entry-section"><h4>订单头</h4><div class="entry-grid">${fields}</div>
+    <p class="entry-help">修改 JOB No 会同步五张子表；设备型号、总台数和付款条件由明细自动汇总。付款条款请在订单详情的“付款条件”中修改。</p></div>`;
+}
+
+function commitContractEntry() {
+  const index = state.data["合同订单"].findIndex((row) => s(row["记录ID"]) === state._entry.recordId);
+  if (index < 0) return showEntryErrors(["订单已不存在，请重新选择"]);
+  const record = state.data["合同订单"][index], draft = {}, errors = [];
+  for (const input of document.querySelectorAll("#entryBody [data-contract-field]:not([readonly])")) {
+    const name = input.dataset.contractField;
+    const field = fieldsOf("合同订单").find((item) => item.name === name);
+    if (!field || field.derived) continue;
+    if (field.type === "date") {
+      const parsed = parseDateInput(input.value);
+      if (!parsed.ok) errors.push(`${name} 格式无效，请输入 YYYYMMDD 或使用日历选择。`);
+      draft[name] = parsed.value;
+    } else draft[name] = input.value.trim();
+  }
+  const job = s(draft["JOB No"]);
+  if (!/^\d{2}(BS|DS)\d{3}$/.test(job)) errors.push("JOB No 格式应为 YYBS### 或 YYDS###");
+  else if (state.data["合同订单"].some((row) => row !== record && s(row["JOB No"]) === job)) errors.push("JOB No 已存在：" + job);
+  if (!draft["客户"]) errors.push("客户不能为空");
+  if (errors.length) return showEntryErrors(errors);
+  for (const [name, value] of Object.entries(draft)) {
+    if (s(record[name]) !== value) updateRec("合同订单", index, name, value, true);
+  }
+  finishEntryCommit("合同订单", job, 1, `已更新订单 ${job}；请保存数据库`, index);
 }
 
 function renderPaymentTermsEntry(job) {
@@ -3024,12 +3312,11 @@ function renderPaymentTermsEntry(job) {
   </div>`;
 }
 
-function pendingDeviceOptions(job, selectedId) {
-  const rows = state.data["设备台账"].filter((row) =>
-    s(row["JOB No"]) === job && !s(row["製造番号"]));
-  return '<option value="">新增一台设备</option>' + rows.map((row, index) => {
+function deviceEntryOptions(job, selectedId) {
+  const rows = state.data["设备台账"].filter((row) => s(row["JOB No"]) === job);
+  return '<option value="">新增设备</option>' + rows.map((row, index) => {
     const rid = s(row["记录ID"]);
-    const label = `待完善 ${index + 1} · ${s(row["设备型号"]) || "无型号"} · 批次 ${s(row["发货批次"]) || "—"} · PO ${s(row["PO No"]) || "—"}`;
+    const label = `${s(row["製造番号"]) || `待编号 ${index + 1}`} · ${s(row["设备型号"]) || "无型号"} · 批次 ${s(row["发货批次"]) || "—"} · 机番 ${s(row["機番"]) || "—"}`;
     return `<option value="${esc(rid)}" ${rid === selectedId ? "selected" : ""}>${esc(label)}</option>`;
   }).join("");
 }
@@ -3037,16 +3324,16 @@ function pendingDeviceOptions(job, selectedId) {
 function renderDeviceEntry(job) {
   const targetId = s(state._entry.deviceTargetId);
   const target = state.data["设备台账"].find((row) =>
-    s(row["JOB No"]) === job && s(row["记录ID"]) === targetId && !s(row["製造番号"])) || {};
+    s(row["JOB No"]) === job && s(row["记录ID"]) === targetId) || {};
   const batches = state.data["发货批次"].filter((row) => s(row["JOB No"]) === job);
   const batchOptions = '<option value="">请选择该 JOB 的批次…</option>' + batches.map((row) => {
     const batch = s(row["发货批次"]);
     return `<option value="${esc(batch)}" ${batch === s(target["发货批次"]) ? "selected" : ""}>${esc(batch)}${s(row["出荷日"]) ? " · " + esc(s(row["出荷日"])) : ""}</option>`;
   }).join("");
   return entryJobSection(job) + `<div class="entry-section">
-    <h4>② 设备身份</h4>
+    <h4>② 选择已有设备或新增设备</h4>
     ${job ? `<div class="entry-grid">
-      <label class="full">录入方式<select id="entryDeviceTarget">${pendingDeviceOptions(job, targetId)}</select></label>
+      <label class="full">操作设备<select id="entryDeviceTarget">${deviceEntryOptions(job, targetId)}</select></label>
       <label>PO No<input id="entryPo" list="dlPo" autocomplete="off" value="${esc(val(target, "PO No"))}"></label>
       <label>设备型号<input id="entryModel" list="dlModel" autocomplete="off" value="${esc(val(target, "设备型号"))}"></label>
       <label>製造番号<input id="entrySerial" autocomplete="off" value="${esc(val(target, "製造番号"))}" placeholder="未知时可稍后补录"></label>
@@ -3120,7 +3407,7 @@ function renderTransactionEntry(table, job) {
       <label>含税金额<input id="entryAmount" type="number" min="0" step="any" value="${esc(val(draft, "含税金额"))}" placeholder="手工输入金额"></label>
       ${isInvoice ? `<label>状态<input value="已开" readonly></label><label>账期天数<input id="entryInvoiceDays" type="number" min="0" step="1" value="${esc(val(draft, "账期天数"))}"></label>` : ""}
     </div>
-    ${kinds.length ? '<p class="entry-help">款类只读取当前 JOB 的付款条件，不会混入其他订单。</p>' : '<div class="entry-warning">该 JOB 尚未录入有效付款条件。请先到“付款条件”页录入完整条款后再新增本记录。</div>'}` : '<div class="entry-list-empty">请先选择 JOB No。</div>'}
+    ${kinds.length ? '<p class="entry-help">款类只读取当前 JOB 的付款条件，不会混入其他订单。</p>' : '<div class="entry-warning">该 JOB 尚未录入有效付款条件。请先在订单中心的“付款条件”中录入完整条款后再新增本记录。</div>'}` : '<div class="entry-list-empty">请先选择 JOB No。</div>'}
   </div><div class="entry-section">
     <h4>③ 覆盖范围</h4>
     <div class="entry-coverage-actions">
@@ -3137,7 +3424,8 @@ function renderEntryBody() {
   if (!entry) return;
   const job = s(entry.job);
   let html = "";
-  if (entry.table === "付款条件") html = renderPaymentTermsEntry(job);
+  if (entry.table === "合同订单") html = renderContractEntry();
+  else if (entry.table === "付款条件") html = renderPaymentTermsEntry(job);
   else if (entry.table === "设备台账") html = renderDeviceEntry(job);
   else if (entry.table === "发货批次") html = renderShipmentEntry(job);
   else html = renderTransactionEntry(entry.table, job);
@@ -3148,21 +3436,32 @@ function renderEntryBody() {
   if (["开票记录", "回款记录"].includes(entry.table)) updateEntryCoveragePreview();
 }
 
-function openEntryModal(table) {
+function openEntryModal(table, context = {}) {
   if (!ENTRY_TITLES[table] || !state.data) return;
   buildNocDatalists();
-  const contextJob = currentContext().job;
+  const selectedIndexes = table === "设备台账" ? selectedRowIndexes(table) : [];
+  const selectedDevice = selectedIndexes.length === 1
+    ? state.data["设备台账"][selectedIndexes[0]] : null;
+  const contextJob = s(context.job) || s(selectedDevice?.["JOB No"]) || currentContext().job;
+  const contract = state.data["合同订单"].find((row) => s(row["JOB No"]) === contextJob);
+  if ((table === "合同订单" || context.returnToOrder) && !contract) return;
   state._entry = {
     table,
-    job: state.data["合同订单"].some((row) => s(row["JOB No"]) === contextJob) ? contextJob : "",
-    deviceTargetId: "",
+    job: contract ? contextJob : "",
+    recordId: s(contract?.["记录ID"]),
+    returnToOrder: !!context.returnToOrder,
+    deviceTargetId: s(selectedDevice?.["记录ID"]),
     draft: { "记录ID": newLocalId() },
   };
   $("entryTitle").textContent = ENTRY_TITLES[table];
-  $("entryOk").textContent = table === "付款条件" ? "保存完整条款" : "确认录入";
-  $("entrySafety").textContent = ["开票记录", "回款记录"].includes(table)
+  $("entryOk").textContent = table === "合同订单" ? "确认修改"
+    : (table === "付款条件" ? "保存完整条款" : (table === "设备台账" ? "保存设备" : "确认录入"));
+  $("entrySafety").textContent = table === "合同订单" ? "确认修改后请保存数据库；取消不会更改订单。"
+    : ["开票记录", "回款记录"].includes(table)
     ? "JOB、客户、款类与覆盖范围会在提交时再次交叉校验。"
-    : "客户及自动字段由关联数据生成；提交前会检查跨表引用。";
+    : (table === "设备台账"
+      ? "选择当前 JOB 的已有设备可修改型号和其他信息；也可新增设备。客户和验收状态自动生成。"
+      : "客户及自动字段由关联数据生成；提交前会检查跨表引用。");
   renderEntryBody();
   $("entryModal").classList.remove("hidden");
 }
@@ -3278,7 +3577,10 @@ function commitDeviceEntry() {
   const batch = s($("entryBatch")?.value), model = s($("entryModel")?.value).trim();
   const serial = s($("entrySerial")?.value).trim(), machine = s($("entryMachine")?.value).trim();
   const priceRaw = $("entryPrice")?.value ?? "";
+  const existingTarget = targetId ? state.data["设备台账"].find((row) =>
+    s(row["JOB No"]) === job && s(row["记录ID"]) === targetId) : null;
   if (!job || !customerForJob(job)) errors.push("请选择有效 JOB No");
+  if (targetId && !existingTarget) errors.push("所选设备已不存在，请重新选择");
   if (!model) errors.push("设备型号不能为空");
   if (!batch || !state.data["发货批次"].some((row) => s(row["JOB No"]) === job && s(row["发货批次"]) === batch)) {
     errors.push("必须选择当前 JOB 已存在的发货批次");
@@ -3286,7 +3588,7 @@ function commitDeviceEntry() {
   if (priceRaw !== "" && (!Number.isFinite(Number(priceRaw)) || Number(priceRaw) < 0)) errors.push("未税单价必须是非负数字");
   const start = s($("entryWarrantyStart")?.value), end = s($("entryWarrantyEnd")?.value);
   if (start && end && end < start) errors.push("质保结束日不能早于质保开始日");
-  if (serial && state.data["设备台账"].some((row) => row !== state.data["设备台账"].find((x) => s(x["记录ID"]) === targetId)
+  if (serial && state.data["设备台账"].some((row) => row !== existingTarget
       && s(row["JOB No"]) === job && s(row["製造番号"]) === serial && s(row["機番"]) === machine)) {
     errors.push(`设备业务键重复：${job} / ${serial} / ${machine || "空机番"}`);
   }
@@ -3299,14 +3601,14 @@ function commitDeviceEntry() {
     "质保结束日": end, "质保期": s($("entryWarranty").value).trim(),
     "备注": s($("entryNote").value).trim(),
   };
-  let target = targetId ? state.data["设备台账"].find((row) =>
-    s(row["JOB No"]) === job && s(row["记录ID"]) === targetId && !s(row["製造番号"])) : null;
+  let target = existingTarget;
   if (target) Object.assign(target, record);
   else {
     target = { "记录ID": newLocalId(), ...record };
     state.data["设备台账"].push(target);
   }
-  finishEntryCommit("设备台账", job, 1, targetId ? `已完善设备 ${serial || model}` : `已新增设备 ${serial || model}`,
+  syncContractDeviceModels(job);
+  finishEntryCommit("设备台账", job, 1, targetId ? `已修改设备 ${serial || model}` : `已新增设备 ${serial || model}`,
     state.data["设备台账"].indexOf(target));
 }
 
@@ -3374,8 +3676,10 @@ function commitTransactionEntry() {
 }
 
 function finishEntryCommit(table, job, count, message, selectedIndex = null) {
+  const returnToOrder = state._entry?.returnToOrder;
   state.dirty = true;
   const actions = {
+    "合同订单": "edit_order",
     "付款条件": "edit_payment_terms",
     "设备台账": "add_device",
     "发货批次": "add_shipment_batch",
@@ -3384,11 +3688,14 @@ function finishEntryCommit(table, job, count, message, selectedIndex = null) {
   };
   markAuditAction(actions[table] || "entry_form");
   recomputeDerived();
-  state.jobFilter = new Set([job]);
-  state.customerFilter = null;
-  state.selection = selectedIndex === null ? new Set() : new Set([selectedIndex]);
+  if (!returnToOrder) {
+    state.jobFilter = new Set([job]);
+    state.customerFilter = null;
+    state.selection = selectedIndex === null ? new Set() : new Set([state.data[table][selectedIndex]["记录ID"]]);
+  }
   closeEntryModal();
-  renderGrid();
+  if (returnToOrder) window.focusErpOrder(job, table === "付款条件" ? "付款条件" : "总览");
+  else renderGrid();
   renderCounts();
   renderSummary();
   toast(message || `已录入 ${count} 条记录`, "ok");
@@ -3396,7 +3703,8 @@ function finishEntryCommit(table, job, count, message, selectedIndex = null) {
 
 function commitEntryModal() {
   if (!state._entry) return;
-  if (state._entry.table === "付款条件") commitPaymentTermsEntry();
+  if (state._entry.table === "合同订单") commitContractEntry();
+  else if (state._entry.table === "付款条件") commitPaymentTermsEntry();
   else if (state._entry.table === "设备台账") commitDeviceEntry();
   else if (state._entry.table === "发货批次") commitShipmentEntry();
   else commitTransactionEntry();
@@ -3602,6 +3910,7 @@ function nocDevRowHtml() {
   return `<tr>
     <td><input class="nd-model" list="dlModel" autocomplete="off" placeholder="型号"></td>
     <td><input class="nd-qty" type="number" min="1" step="1" value="1"></td>
+    <td><select class="nd-batch" aria-label="发货批次"></select></td>
     <td><input class="nd-price" type="number" step="any" placeholder="0"></td>
     <td><input class="nd-po" list="dlPo" autocomplete="off"></td>
     <td><select class="nd-free"><option>否</option><option>是</option></select></td>
@@ -3609,22 +3918,72 @@ function nocDevRowHtml() {
   </tr>`;
 }
 
+function nocBatchEntries() {
+  return [...document.querySelectorAll("#nocBatchRows tr")].map((tr) => ({
+    id: tr.dataset.batchId,
+    name: tr.querySelector(".nb-name").value.trim(),
+    shipDate: tr.querySelector(".nb-date").value,
+  }));
+}
+
+function syncNocBatchSelectors() {
+  const batches = nocBatchEntries();
+  const options = batches.map((batch) =>
+    `<option value="${esc(batch.id)}">${esc(batch.name || "（未填写）")}</option>`
+  ).join("");
+  document.querySelectorAll("#nocDevRows .nd-batch").forEach((select) => {
+    const selected = select.value;
+    select.innerHTML = options || '<option value="">请先添加发货批次</option>';
+    select.disabled = !batches.length;
+    select.value = batches.some((batch) => batch.id === selected)
+      ? selected : (batches[0]?.id || "");
+  });
+}
+
+function addNocBatchRow(name, shipDate = "") {
+  const tr = document.createElement("tr");
+  tr.dataset.batchId = newLocalId();
+  tr.innerHTML = `<td><input class="nb-name" autocomplete="off" placeholder="发货批次名" value="${esc(name || "")}"></td>
+    <td><input class="nb-date" type="date" aria-label="出荷日" value="${esc(shipDate || "")}"></td>
+    <td class="noc-del"><button type="button" class="nb-del" title="删除批次">✕</button></td>`;
+  $("nocBatchRows").appendChild(tr);
+  syncNocBatchSelectors();
+  nocUpdateSummary();
+  return tr.dataset.batchId;
+}
+
+function nextNocBatchName() {
+  const existing = new Set(nocBatchEntries().map((batch) => batch.name));
+  let number = 1;
+  while (existing.has(String(number))) number += 1;
+  return String(number);
+}
+
 function nocUpdateSummary() {
   let qty = 0;
   const models = new Set();
+  const batchCounts = new Map(nocBatchEntries().map((batch) => [batch.id, 0]));
   document.querySelectorAll("#nocDevRows tr").forEach((tr) => {
     const q = parseInt(tr.querySelector(".nd-qty").value, 10);
     const m = tr.querySelector(".nd-model").value.trim();
-    if (q > 0) qty += q;
-    if (m) models.add(m);
+    if (m && q > 0) {
+      qty += q;
+      models.add(m);
+      const batchId = tr.querySelector(".nd-batch").value;
+      if (batchCounts.has(batchId)) batchCounts.set(batchId, batchCounts.get(batchId) + q);
+    }
   });
   $("nocDevSummary").textContent = "合计 " + qty + " 台 / " + models.size + " 个型号";
+  $("nocBatchSummary").textContent = nocBatchEntries().map((batch) =>
+    `${batch.name || "（未填写）"}：${batchCounts.get(batch.id) || 0} 台`
+  ).join(" · ");
 }
 
 function addNocDeviceRow() {
   const tr = document.createElement("tr");
   tr.innerHTML = nocDevRowHtml();
   $("nocDevRows").appendChild(tr);
+  syncNocBatchSelectors();
 }
 
 function nocTermRowHtml() {
@@ -3699,7 +4058,12 @@ async function applyQuoteToNocForm(quoteId) {
       const row = $("nocDevRows").lastElementChild;
       row.querySelector(".nd-model").value = s(item.model);
       row.querySelector(".nd-qty").value = Number(item.quantity) || 1;
-      row.querySelector(".nd-price").value = Number(item.unit_price) || 0;
+      const quotedPrice = Number(item.unit_price) || 0;
+      const taxRate = Number(quote.tax_rate) || 0;
+      const untaxedPrice = quote.price_basis === "tax_inclusive" && taxRate
+        ? Math.round((quotedPrice / (1 + taxRate / 100) + Number.EPSILON) * 100) / 100
+        : quotedPrice;
+      row.querySelector(".nd-price").value = untaxedPrice;
     }
     if (!quote.items?.length) addNocDeviceRow();
     $("nocMasterTermTemplate").value = "";
@@ -3731,14 +4095,14 @@ async function openNewOrder() {
   $("nocShipFrom").value = "";
   $("nocShipTo").value = "";
   $("nocNote").value = "";
-  $("nocBatch").value = "1";
-  $("nocShipDate").value = "";
+  $("nocBatchRows").innerHTML = "";
+  $("nocDevRows").innerHTML = "";
+  addNocBatchRow("1");
   $("nocTermRows").innerHTML = "";
   $("nocMasterTermTemplate").value = "";
   $("nocPaymentPreset").value = "";
   addNocTermRow();
   nocTermSummary();
-  $("nocDevRows").innerHTML = "";
   addNocDeviceRow();
   nocUpdateSummary();
   $("nocErrors").classList.add("hidden");
@@ -3757,6 +4121,7 @@ function readNocForm() {
     devices.push({
       model: tr.querySelector(".nd-model").value.trim(),
       qty: parseInt(tr.querySelector(".nd-qty").value, 10),
+      batchId: tr.querySelector(".nd-batch").value,
       price: tr.querySelector(".nd-price").value,
       po: tr.querySelector(".nd-po").value.trim(),
       free: tr.querySelector(".nd-free").value,
@@ -3772,8 +4137,7 @@ function readNocForm() {
     shipFrom: $("nocShipFrom").value.trim(),
     shipTo: $("nocShipTo").value.trim(),
     note: $("nocNote").value.trim(),
-    batchName: $("nocBatch").value.trim() || "1",
-    shipDate: $("nocShipDate").value,
+    batches: nocBatchEntries(),
     sourceQuoteId: $("nocQuoteTemplate").value || "",
     sourceQuoteNo: state._nocQuote && state._nocQuote.quote_id === $("nocQuoteTemplate").value
       ? s(state._nocQuote.quote_no) : "",
@@ -3793,10 +4157,24 @@ function validateNoc(f) {
   if (!/^\d{2}(BS|DS)\d{3}$/.test(f.job)) errs.push("JOB No 格式应为 YYBS### 或 YYDS###：" + (f.job || "（空）"));
   else if (state.data["合同订单"].some((c) => String(c["JOB No"]) === f.job)) errs.push("JOB No 已存在：" + f.job);
   if (!f.customer) errs.push("客户不能为空");
+  const batches = Array.isArray(f.batches) ? f.batches : [];
+  if (!batches.length) errs.push("至少添加 1 条发货批次");
+  const batchNames = new Set();
+  const i18n = (value) => window.I18N?.t(value) || value;
+  batches.forEach((batch, index) => {
+    const name = s(batch.name);
+    if (!name) errs.push(`第 ${index + 1} 条：${i18n("发货批次名称不能为空")}`);
+    else if (batchNames.has(name)) errs.push(`${i18n("发货批次名称重复")}：${name}`);
+    batchNames.add(name);
+  });
+  const batchIds = new Set(batches.map((batch) => batch.id));
   const devs = f.devices.filter((d) => d.model && d.qty > 0);
   if (!devs.length) errs.push("至少添加 1 行设备（型号非空、台数>0）");
   f.devices.forEach((d, i) => {
     if (d.qty > 0 && !d.model) errs.push("第 " + (i + 1) + " 行设备缺少型号");
+    if (d.model && d.qty > 0 && !batchIds.has(d.batchId)) {
+      errs.push(`第 ${i + 1} 行：${i18n("设备行必须选择有效的发货批次")}`);
+    }
   });
   if (f.terms.length) {
     const allowedKinds = new Set(fieldsOf("付款条件").find((field) => field.name === "款类").options);
@@ -3823,7 +4201,7 @@ function commitNewOrder(f) {
   let rid = 0;
   const newId = () => "local-" + ts + "-" + (++rid);
   const job = f.job;
-  const batch = f.batchName;
+  const batchNames = new Map(f.batches.map((batch) => [batch.id, batch.name]));
 
   state.data["合同订单"].push({
     "记录ID": newId(), "JOB No": job, "客户": f.customer, "担当者": f.assist,
@@ -3836,13 +4214,16 @@ function commitNewOrder(f) {
     for (let i = 0; i < d.qty; i++) {
       state.data["设备台账"].push({
         "记录ID": newId(), "JOB No": job, "PO No": d.po, "设备型号": d.model,
-        "未税单价": Number(d.price) || 0, "是否无偿": d.free, "发货批次": batch,
+        "未税单价": Number(d.price) || 0, "是否无偿": d.free,
+        "发货批次": batchNames.get(d.batchId) || "",
       });
     }
   }
-  state.data["发货批次"].push({
-    "记录ID": newId(), "JOB No": job, "发货批次": batch, "出荷日": f.shipDate,
-  });
+  for (const batch of f.batches) {
+    state.data["发货批次"].push({
+      "记录ID": newId(), "JOB No": job, "发货批次": batch.name, "出荷日": batch.shipDate,
+    });
+  }
   if (f.terms.length) {
     for (const t of f.terms) {
       state.data["付款条件"].push({
@@ -3860,18 +4241,46 @@ function commitNewOrder(f) {
   state.dirty = true;
   markAuditAction("new_order");
   recomputeDerived();
-  state.jobFilter = new Set([job]);
-  switchTab("合同订单");
+  window.focusErpOrder(job);
   renderCounts();
   closeNewOrder();
   const total = f.devices.reduce((a, d) => a + (d.qty > 0 ? d.qty : 0), 0);
-  toast("已创建订单 " + job + "（" + total + " 台），已筛到该订单；点 ✕清除筛选 看全部", "ok");
+  toast("已创建订单 " + job + "（" + total + " 台）；请保存数据库", "ok");
 }
 
 $("nocClose").addEventListener("click", closeNewOrder);
 $("nocCancel").addEventListener("click", closeNewOrder);
+$("nocAddBatch").addEventListener("click", () => addNocBatchRow(nextNocBatchName()));
+$("nocBatchRows").addEventListener("input", () => {
+  syncNocBatchSelectors();
+  nocUpdateSummary();
+});
+$("nocBatchRows").addEventListener("click", (e) => {
+  const del = e.target.closest(".nb-del");
+  if (!del) return;
+  const row = del.closest("tr");
+  if (document.querySelectorAll("#nocBatchRows tr").length <= 1) {
+    toast("至少保留 1 条发货批次", "error");
+    return;
+  }
+  const batchId = row.dataset.batchId;
+  const inUse = [...document.querySelectorAll("#nocDevRows tr")].some((device) =>
+    device.querySelector(".nd-model").value.trim()
+      && parseInt(device.querySelector(".nd-qty").value, 10) > 0
+      && device.querySelector(".nd-batch").value === batchId
+  );
+  if (inUse) {
+    toast(window.I18N?.t("该批次已有设备使用，请先调整设备行的批次再删除")
+      || "该批次已有设备使用，请先调整设备行的批次再删除", "error");
+    return;
+  }
+  row.remove();
+  syncNocBatchSelectors();
+  nocUpdateSummary();
+});
 $("nocAddDev").addEventListener("click", () => { addNocDeviceRow(); nocUpdateSummary(); });
 $("nocDevRows").addEventListener("input", nocUpdateSummary);
+$("nocDevRows").addEventListener("change", nocUpdateSummary);
 $("nocDevRows").addEventListener("click", (e) => {
   const del = e.target.closest(".nd-del");
   if (!del) return;

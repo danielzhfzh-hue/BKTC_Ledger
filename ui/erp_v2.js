@@ -211,7 +211,7 @@
         detailTable("回款记录", ["款类", "回款日", "含税金额", "对应应收回款日", "是否超期", "覆盖批次"], job) + '</div>';
     }
     if (selectedDetailTab === "付款条件") {
-      return '<div class="erp-detail-section"><div class="erp-card-head"><h3>付款条件</h3><button data-erp-open="付款条件">深度编辑</button></div>' +
+      return '<div class="erp-detail-section"><div class="erp-card-head"><h3>付款条件</h3><button data-order-edit="付款条件">编辑付款条件</button></div>' +
         detailTable("付款条件", ["款类", "比例%", "账期天数", "触发条件", "说明"], job) + '</div>';
     }
     if (selectedDetailTab === "审计") {
@@ -234,9 +234,10 @@
           (a.priority === "high" ? "高" : a.priority === "low" ? "低" : "中") + '</span><span><b>' + esc(a.title) +
           '</b>' + (a.detail ? ' · ' + esc(a.detail) : '') + '</span><span>' + esc(a.due_date || "") + '</span></div>';
       }).join("") : '<span class="muted">暂无需要处理的异常。</span>') + '</div>' +
-      '<div class="erp-detail-section"><h3>订单信息</h3><div class="erp-detail-actions">' +
-      '<button data-erp-open="合同订单">编辑订单头</button><button data-add-work="' + esc(job) + '">＋ 新建待办</button>' +
-      '<span class="muted">' + esc(s(order["担当者"])) + (s(order["送货地点"]) ? " · " + esc(s(order["送货地点"])) : "") + '</span></div></div>';
+      '<div class="erp-detail-section"><div class="erp-card-head"><h3>订单信息</h3><button data-add-work="' + esc(job) + '">＋ 新建待办</button></div>' +
+      '<dl class="erp-order-fields">' + fieldsOf("合同订单").map(function (field) {
+        return '<div><dt>' + esc(field.name) + '</dt><dd>' + esc(s(order[field.name]) || "—") + '</dd></div>';
+      }).join("") + '</dl></div>';
   }
 
   async function renderOrderAudit(job) {
@@ -318,14 +319,44 @@
         '</span></div><div class="customer">' + esc(x.customer) + '</div><div class="meta"><span>' +
         esc(x.content || "—") + '</span><span>' + x.device_count + '台 · ' + money(x.total_untaxed, x.currency) + '</span></div></div>';
     }).join("") || '<div class="erp-empty-state"><b>没有匹配订单</b></div>';
+    const hasOrder = !!selectedOrder();
+    $("erpOrderEdit").disabled = !hasOrder;
+    $("erpOrderDelete").disabled = !hasOrder;
     renderOrderDetail(selectedJob);
   }
 
-  function openOrder(job) {
+  function selectedOrder() {
+    return selectedJob ? (state.data?.["合同订单"] || []).find(function (row) {
+      return s(row["JOB No"]) === selectedJob;
+    }) : null;
+  }
+
+  function editSelectedOrder(table = "合同订单") {
+    const order = selectedOrder();
+    if (!order) { toast("请先选择订单", "error"); return; }
+    openEntryModal(table, { job: s(order["JOB No"]), returnToOrder: true });
+  }
+
+  function deleteSelectedOrder() {
+    const order = selectedOrder();
+    if (!order) { toast("请先选择订单", "error"); return; }
+    const index = state.data["合同订单"].indexOf(order);
+    if (tryCascadeDelete([index])) refreshErpWorkspace();
+  }
+
+  function openOrder(job, detailTab = "总览") {
     selectedJob = job;
+    selectedDetailTab = detailTab;
+    $("erpOrderSearch").value = "";
+    $("erpOrderStageFilter").value = "";
     window.switchTab("订单中心");
     renderOrderCenter();
   }
+
+  window.focusErpOrder = async function (job, detailTab = "总览") {
+    await refreshErpWorkspace();
+    openOrder(job, detailTab);
+  };
 
   function globalMatches(query) {
     const q = query.toLowerCase();
@@ -616,7 +647,7 @@
     select.value = job && jobs.some(function (x) { return x.job === job; }) ? job : "";
     $("workItemPriority").value = "medium";
     $("workItemTitle").value = "";
-    $("workItemDue").value = "";
+    setDateInputValue("workItemDue", "");
     $("workItemType").value = "follow_up";
     $("workItemNote").value = "";
     $("workItemModal").classList.remove("hidden");
@@ -649,16 +680,25 @@
     }
   }
 
-  window.switchTab = function (tab) {
+  window.switchTab = function (tab, bulk = false) {
+    const orderTable = tab === "合同订单" || tab === "付款条件";
+    bulk = orderTable && (bulk || (state.tab === tab && !$("erpOrderBulkHead").classList.contains("hidden")));
+    if (orderTable && !bulk) {
+      selectedDetailTab = tab === "付款条件" ? "付款条件" : "总览";
+      tab = "订单中心";
+    }
     oldSwitchTab(tab);
+    $("erpOrderBulkHead").classList.toggle("hidden", !bulk);
+    $("panel-表格").classList.toggle("erp-order-bulk-contract", bulk && tab === "合同订单");
+    if (bulk) $("erpOrderBulkTable").value = tab;
     const erpViews = ["工作台", "订单中心", "财务驾驶舱", "主数据"];
     for (const view of erpViews) {
       const panel = $("panel-" + view);
       if (panel) panel.classList.toggle("hidden", tab !== view);
     }
     if (erpViews.includes(tab)) $("panel-表格").classList.add("hidden");
-    document.querySelectorAll(".erp-nav-item, .erp-advanced button").forEach(function (b) {
-      b.classList.toggle("active", b.dataset.view === tab);
+    document.querySelectorAll(".erp-nav-item").forEach(function (b) {
+      b.classList.toggle("active", b.dataset.view === (bulk ? "订单中心" : tab));
     });
     if (tab === "工作台") renderDashboard();
     if (tab === "订单中心") renderOrderCenter();
@@ -673,17 +713,21 @@
     loadMasterData(false);
   };
 
-  document.querySelectorAll(".erp-nav-item, .erp-advanced button").forEach(function (button) {
+  document.querySelectorAll(".erp-nav-item").forEach(function (button) {
     button.addEventListener("click", function () {
       const view = button.dataset.view;
-      if (view === "跨表查询") { $("btnQuery").click(); return; }
-      if (view === "设置") { $("btnSettings").click(); return; }
+      if (view === "跨表查询") { window.openQueryView(); return; }
+      if (view === "设置") { window.openSettingsView(); return; }
       window.switchTab(view);
     });
   });
 
-  $("erpQuickNew").addEventListener("click", openNewOrder);
   $("erpOrderNew").addEventListener("click", openNewOrder);
+  $("erpOrderEdit").addEventListener("click", function () { editSelectedOrder(); });
+  $("erpOrderDelete").addEventListener("click", deleteSelectedOrder);
+  $("erpOrderBulk").addEventListener("click", function () { window.switchTab("合同订单", true); });
+  $("erpOrderBulkTable").addEventListener("change", function () { window.switchTab(this.value, true); });
+  $("erpOrderBulkBack").addEventListener("click", function () { window.switchTab("订单中心"); });
   $("erpOpenOrderCenter").addEventListener("click", function () { window.switchTab("订单中心"); });
   $("erpDashboardFilter").addEventListener("input", renderRecent);
   $("erpOrderSearch").addEventListener("input", renderOrderCenter);
@@ -790,6 +834,8 @@
       openWorkItem(addWork.dataset.addWork);
       return;
     }
+    const edit = event.target.closest("[data-order-edit]");
+    if (edit) { editSelectedOrder(edit.dataset.orderEdit); return; }
     const button = event.target.closest("[data-erp-open]");
     if (!button) return;
     state.jobFilter = new Set([selectedJob]);
@@ -817,18 +863,6 @@
   });
   document.addEventListener("mousedown", function (event) {
     if (!event.target.closest(".erp-global-search") && $("erpSearchResults")) $("erpSearchResults").classList.add("hidden");
-  });
-
-  ["btnQuery", "btnSettings"].forEach(function (id) {
-    $(id).addEventListener("click", function () {
-      ["工作台", "订单中心", "财务驾驶舱", "主数据"].forEach(function (view) {
-        $("panel-" + view)?.classList.add("hidden");
-      });
-      document.querySelectorAll(".erp-nav-item, .erp-advanced button").forEach(function (b) { b.classList.remove("active"); });
-      const target = id === "btnQuery" ? "跨表查询" : "设置";
-      const nav = document.querySelector('[data-view="' + target + '"]');
-      if (nav) nav.classList.add("active");
-    });
   });
 
   window.addEventListener("pywebviewready", function () {

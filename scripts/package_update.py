@@ -14,7 +14,6 @@ import update_feed
 
 def package(program, output, key=None):
     program, output = Path(program).resolve(), Path(output).resolve()
-    updater.validate_program_only(program)
     key = key or update_feed.asset_key()
     name = 'BKTC_Ledger-' + key + ('.tar.gz' if key.startswith('macOS-') else '.zip')
     output.mkdir(parents=True, exist_ok=True)
@@ -22,15 +21,15 @@ def package(program, output, key=None):
     if key.startswith('macOS-'):
         if program.name != 'BKTC_Ledger.app':
             raise ValueError('macOS 输入必须为 BKTC_Ledger.app')
+        updater.validate_program_only(program)
         with tarfile.open(archive, 'w:gz', dereference=False) as tar:
             tar.add(program, arcname=program.name)
     else:
-        if not (program / 'BKTC_Ledger.exe').is_file():
-            raise ValueError('Windows 程序目录缺少 BKTC_Ledger.exe')
+        if not program.is_file() or program.name != 'BKTC_Ledger.exe':
+            raise ValueError('Windows 输入必须为 BKTC_Ledger.exe 单文件')
+        updater.validate_program_only(program.parent)
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
-            for path in sorted(program.rglob('*')):
-                if path.is_file():
-                    z.write(path, 'BKTC_Ledger/' + str(path.relative_to(program)).replace('\\', '/'))
+            z.write(program, program.name)
     print(json.dumps({'name': name, 'sha256': updater.sha256_file(archive), 'size': archive.stat().st_size, 'key': key}))
     return archive
 

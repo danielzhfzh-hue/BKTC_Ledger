@@ -3944,7 +3944,7 @@ function addNocBatchRow(name, shipDate = "") {
   const tr = document.createElement("tr");
   tr.dataset.batchId = newLocalId();
   tr.innerHTML = `<td><input class="nb-name" autocomplete="off" placeholder="发货批次名" value="${esc(name || "")}"></td>
-    <td><input class="nb-date" type="date" aria-label="出荷日" value="${esc(shipDate || "")}"></td>
+    <td><input class="nb-date" type="date" aria-label="出荷日（可选）" value="${esc(shipDate || "")}"></td>
     <td class="noc-del"><button type="button" class="nb-del" title="删除批次">✕</button></td>`;
   $("nocBatchRows").appendChild(tr);
   syncNocBatchSelectors();

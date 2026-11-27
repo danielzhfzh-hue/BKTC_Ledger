@@ -1,87 +1,65 @@
-# 上海康肯销售订单管理系统工程交接（v1.6.0）
+# 工程交接｜2026-11-09
 
-## 当前架构
+## 当前基线
 
-```text
-pywebview UI
-  ├─ 六表编辑 / 新建订单 / 筛选 / 跨表查询 / 报价单
-  ├─ 保存 ───────────────→ SQLite .db（权威源）
-  ├─ 导出台账 ───────────→ 同目录同名 xlsx（只读生成产物）
-  └─ 导出报价 ───────────→ Downloads/报价单/*.xlsx（来自已保存报价）
-```
+- 活动项目为 `BKTC_Ledger/`，源码工作版本为 `1.15.4`。
+- 当前分支为 `release/vps-updater-1.15.2`，HEAD 为 `997b139`。分支名称沿用最初更新修复版本，工作区包含后续 1.15.3/1.15.4 修改。
+- 当前有未提交的应用、界面、构建流程和文档修改，以及既有 `AUDIT.md` 删除。继续开发前核对 `git status --short`，在现有工作区基础上修改。
+- 本机程序归档按系统和架构各保留最新版本。Windows x86_64 为 `1.15.4`，macOS arm64 为 `1.15.3`。
+- 线上发布状态沿用 2026-11-07 的验证记录，Windows x86_64 为 `1.15.4`、macOS arm64 为 `1.15.3`、macOS x86_64 为 `1.15.1`。macOS x86_64 的更新包仅有线上记录，本机没有该平台归档。
 
-- `app.py`：桌面壳、数据库文件选择、本地 API 与更新下载。
-- `database.py`：订单及报价关系表、JSON 迁移、事务、备份、修订与字段级审计。
-- `quotation.py`：依据两份业务示范抽取的通用 9 列报价版式与公式输出。
-- `core.py`：六表 schema、规范化、派生、业务校验、查询导出与台账入口。
-- `build_ledger_main.py`：导航页、未回收管理表、JOB 页生成。
-- `ui/`：纯 HTML/CSS/JS；六个业务标签页均有独立录入窗口，大表行虚拟化，跨表查询包含「未付款订单」和「未回款明细」派生数据源。
-- `tests/`：SQLite、桌面 API 和生成引擎边界回归。
+## 已完成与待验收
 
-真实业务数据统一位于项目的非 Git 跟踪目录：
+- 1.15.2 已纳入订单中心合同/付款条件维护、批量维护、导航整合、日期选择器及语言切换修复。
+- UI/UX 审计 A01～A04 已修复，覆盖筛选排序下的批量定位、独立联系人 ID、报价异步保存输入保护和模板副本隔离。原生 macOS 源码窗口验收已通过，持续回归位于 `tests/test_audit_regressions.py`、`tests/test_order_center.py` 等文件。
+- 1.15.2 已修复 Windows 更新 helper 的进程等待逻辑，改用 Windows 同步句柄。更新链路保留程序包校验、数据库一致性快照及失败恢复。
+- 1.15.3 已实现 Windows 首次启动数据库选择、按程序目录记忆外部数据库、订单运营多型号换行，以及 Windows onefile EXE 打包。
+- 1.15.4 基于 1.15.3 提升版本号，用于 Windows 更新链路测试。交接记录中的 GitHub Actions run `42167345355` 三平台构建和 unittest 均成功。Windows 更新包已于 2026-11-07 发布并核对签名、下载大小和 SHA-256。
+- 待验收为 Windows 客户端实际桌面启动与端到端在线更新。构建和单元测试结果已记录，客户端实机更新验收仍待完成。
+- UI/UX 后续改进需求保留于 [审计报告](UI_UX_ERP_AUDIT_2026-11-05.md)。详细版本历史见 [changelog.md](changelog.md)。
 
-- 权威源：`BKTC_Ledger/data/BKTC_Ledger.db`。
-- 生成产物：`BKTC_Ledger/data/BKTC_Ledger.xlsx`。
-- 旧 JSON：只在 `data/legacy/` 保留兼容副本，不参与日常运行。
+## 本机最新程序包
 
-`.db*`、JSON、xlsx 与备份均被 `.gitignore` 排除。
+| 平台 | 版本 | 在线更新包 | 可执行程序 |
+| --- | --- | --- | --- |
+| Windows x86_64 | 1.15.4 | [ZIP](releases/updates/1.15.4/BKTC_Ledger-Windows-x86_64.zip) | [EXE](releases/builds/1.15.4/Windows-x86_64/BKTC_Ledger.exe) |
+| macOS arm64 | 1.15.3 | [tar.gz](releases/updates/1.15.3/BKTC_Ledger-macOS-arm64.tar.gz) | [App](releases/builds/1.15.3/BKTC_Ledger.app) |
 
-## SQLite 约束与保存
+- Windows ZIP 为 22,462,019 字节，SHA-256 为 `bf7e005940cb032a6db94d10d04f4fcf270812a3b35f2b2219f3e33268043b3c`。包内仅有根目录 `BKTC_Ledger.exe`。
+- Windows EXE 为 22,789,406 字节，SHA-256 为 `bd2c46aa541b48d30618d0a37a975f999f0be4b5e9f82d06df1e8e3d08a41dcc`。
+- macOS arm64 tar.gz 为 21,701,636 字节，SHA-256 为 `c1e8e2560710ca0579f53826df34d424d32db44238a8605522d372c4cdcd5f64`。本机另保留同版本 `.app`。
+- 发布和恢复流程见 [UPDATES.md](UPDATES.md)。
 
-- 合同 JOB 唯一；五个子表通过 JOB 外键关联合同。
-- 发货批次以 `(JOB No, 发货批次)` 唯一；设备通过同一组合外键关联批次。
-- 保存前运行 `core.derive` 与 `core.validate`；error 会拒绝写入。
-- 写入采用 `BEGIN IMMEDIATE` 单事务；提交前执行 `foreign_key_check`。
-- `PRAGMA journal_mode=WAL / synchronous=FULL / foreign_keys=ON`。
-- 每次写入前用 SQLite backup API 在 `备份/` 留最近 10 个数据库快照。
-- `_meta.revision` 每次成功写入 +1；桌面 API 使用修订号阻止旧窗口覆盖新版。
-- 每行业务 schema 外的字段保存在 `_extra_json`，用于无损保留飞书/钉钉关联与公式字段。
-- `quotation` 与 `quotation_item` 一对多保存报价头和明细；明细删除/更新随报价事务处理，并进入同一审计哈希链。
+## 本机业务数据基线
 
-## Excel 输出约束
+- 权威数据库为 [data/BKTC_Ledger.db](data/BKTC_Ledger.db)，schema 11、revision 19，最后业务保存时间为 2026-11-05 12:33。
+- 合同 46、付款条件 98、设备 632、发货批次 141、开票 109、回款 127。2026-11-09 只读复核 SQLite 完整性为 `ok`，外键违规为 0。
+- 台账导出为 [data/BKTC_Ledger.xlsx](data/BKTC_Ledger.xlsx)。上次业务交接记录为 revision 19、48 个工作表，未回收 72 行、合计 ¥23,445,289.02。
+- 保留 schema 升级前回滚点 [data/备份/BKTC_Ledger_pre_schema_v10_to_v11_20261105_144214_992.db](data/备份/BKTC_Ledger_pre_schema_v10_to_v11_20261105_144214_992.db)，schema 10、revision 19。
+- 业务数据修改前使用 SQLite backup API 建立一致性快照。真实数据库、备份、导出及客户交付文件仅保存在本机，发布时仅打包程序。
 
-桌面应用只持久化数据库路径。台账路径由数据库路径确定：`example.db` 对应同目录下的 `example.xlsx`。Excel 只由数据库生成，不提供外部编辑回导入口。
+## 2026-11-09 目录清理
 
-## 审计模型
+- 删除 1.15.2 两平台更新包，以及已被 1.15.4 替代的 Windows 1.15.3 ZIP 和 EXE。
+- 删除两轮 2026-11-05 原生验收的合成数据库、启动配置、截图、JSON 断言、测试导出及一次性验收记录，并删除报价模板测试导出。
+- 删除父目录 `qa_contract/` 排版校验文件、费用统计 inspect 日志和两份生成 manifest。
+- 删除父目录旧 JSON/Excel 导入、Feishu/DingTalk 同步脚本及旧导入日志。这些脚本依赖早期数据源，已由当前 SQLite 应用工作流接替。
+- 清理项目自身的 Python 缓存和 `.DS_Store`。
+- 保留当前 CI 回归测试、开发环境、业务数据库、升级前备份，以及正式费用表、工程合同、报价单和业绩汇总。父目录两份交付生成脚本一并保留。
 
-- `_audit_event`：一次成功保存一个事件，记录修订、时间、操作人、来源、动作、应用/平台/设备和哈希。
-- `_audit_change`：按稳定 `记录ID` 保存新增/删除快照或修改字段的旧值/新值；自动派生字段过滤，关联同步与系统重算单独标记。
-- 旧库首次打开时在 `_meta.audit_start_revision/audit_started_at` 建立基线，不为既有记录补写新增事件；`json_migration`、`database_created`、`portable_starter` 同样只建立基线。
-- 审计写入与六表替换、外键检查、修订更新处于同一个 `BEGIN IMMEDIATE` 事务；失败整体回滚。
-- 四个 SQLite trigger 阻止普通 UPDATE/DELETE 审计表，`audit_chain_head` 与连续 SHA-256 哈希用于检测直接篡改或截断。
+## 本轮验证
 
-## 关键交互不变量
+- 2026-11-09 完整 unittest 回归 194 项通过，三个前端脚本的 `node --check` 和 `git diff --check` 通过。
+- 以清理前 SHA-256 基线复核，522 个保留文件内容一致，文档调整集中于工作区说明、协作说明、应用说明、交接和审计状态。
+- 两份最新更新包的大小和 SHA-256 与交接记录一致，Windows ZIP 内的唯一 EXE 与保留的可执行文件一致。
+- 当前文档中的本机链接均可解析，正式工程费用统计和工程合同分别保留 8 份。
 
-- 切表必须清空 `selection`/`anchor`，避免索引跨表复用。
-- 合同删除由 `tryCascadeDelete` 独占；取消任一次确认不得退回普通删除。
-- 所有新行/复制行/拆分批次必须生成新 `记录ID`；后端仍会补齐缺失或重复 ID。
-- 合同客户自动映射到五个子表；客户与 JOB 筛选在六表间保持，并可交叉筛选。
-- 修改合同 JOB No、发货批次名、设备番号或付款条款款类时按稳定记录 ID 同步关联表。
-- 开票/回款覆盖使用按批次分组的设备多选；同设备范围的多笔开票/回款金额累计计算。
-- 付款条件按 JOB 整组维护且比例必须为 100%；开票/回款款类只能来自同一 JOB 的付款条件。
-- 设备录入只能引用同一 JOB 的既有批次；开票/回款批次和制造番号选择器只展示同一 JOB 数据，逐台选择会回写批次并按实际设备行计算覆盖台数。
-- 设置页只保存数据库路径，启动参数与环境变量仍可覆盖；XLSX 输出路径自动派生。
-- 切换数据库前处理未保存状态；窗口关闭使用 `beforeunload` 保护。
-- 报价编辑使用独立未保存状态；导出前必须先保存。来源 JOB 只从已保存数据库带入，避免把订单草稿误当权威数据。
-- 历史价格只按去空格、忽略大小写后的客户与型号精确匹配；当前报价不进入自己的历史结果。
+## 目录索引
 
-## 验证
-
-```bash
-cd /Users/danielzhu/projects/订单整理/BKTC_Ledger
-.venv/bin/python -m unittest discover -s tests -v  # 当前 65 项
-.venv/bin/python -m py_compile app.py core.py database.py quotation.py build_ledger_main.py create_portable_starter.py
-node --check ui/app.js
-```
-
-真实数据安全演练应先用 SQLite backup API 复制到 `/tmp`，再在副本上保存；禁止把业务数据提交到 Git。当前权威库已验证 `integrity_check = ok`、外键检查无异常、schema v4，并可生成 42 sheet 台账。
-
-## 打包与发布
-
-`.github/workflows/build.yml` 在 `windows-latest` / `macos-latest` 上安装依赖、运行 unittest，再用 PyInstaller onedir 打包。PR 与 push 到主分支触发构建；产物内含空白启动 DB/XLSX，tag `v*` 还会创建 Release（Windows zip、macOS tar.gz）。
-
-推送 `main` 会触发双平台构建；打 `v1.6.0` tag 会由工作流创建 GitHub Release，并上传 Windows zip 与 macOS tar.gz。公开资产只含空白启动数据；本机交付包另行注入 `data/` 当前副本。
-
-## 外部同步
-
-父目录的 `feishu_upsert.py` / `dingtalk_push.py` 仍以旧 JSON 路径为默认值，不属于本仓库。若后续继续使用，应把参数指向数据库并通过 `core.load_store(.db)` 读取，或先显式导出兼容 JSON；不要把数据库内容提交到 GitHub。
+- [README.md](README.md) 提供应用使用方式、架构与验证命令。
+- [UPDATES.md](UPDATES.md) 提供在线更新构建、签名、发布和恢复流程。
+- [README_win.md](README_win.md) 提供 Windows 使用说明。
+- `tests/` 为持续维护的 CI 回归测试源码。
+- `output/`、`outputs/` 为本机正式报价单和汇总演示文稿。
+- `releases/updates/`、`releases/builds/` 按平台保存上表中的最新程序包。
+- `.venv/` 为本机开发环境。

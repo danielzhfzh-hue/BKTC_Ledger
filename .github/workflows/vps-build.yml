@@ -21,13 +21,17 @@ jobs:
       - run: python -m unittest discover -s tests -q
       - shell: bash
         run: |
-          pyinstaller --noconfirm --windowed --clean --name BKTC_Ledger --add-data "ui${{ runner.os == 'Windows' && ';' || ':' }}ui" --collect-all webview --hidden-import webview.platforms.edgechromium app.py
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            pyinstaller --noconfirm --windowed --clean --onefile --name BKTC_Ledger --add-data "ui;ui" --collect-all webview --hidden-import webview.platforms.edgechromium app.py
+          else
+            pyinstaller --noconfirm --windowed --clean --name BKTC_Ledger --add-data "ui:ui" --collect-all webview --hidden-import webview.platforms.edgechromium app.py
+          fi
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             plutil -replace CFBundleShortVersionString -string $(python -c 'import app; print(app.__version__)') dist/BKTC_Ledger.app/Contents/Info.plist
             codesign --force --deep --sign - dist/BKTC_Ledger.app
             python scripts/package_update.py dist/BKTC_Ledger.app --output update-artifacts
           else
-            python scripts/package_update.py dist/BKTC_Ledger --output update-artifacts
+            python scripts/package_update.py dist/BKTC_Ledger.exe --output update-artifacts
           fi
       - uses: actions/upload-artifact@v4
         with:

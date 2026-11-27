@@ -6,7 +6,7 @@
 
 ## 发布新版本
 
-提升 app.py 版本号后，在 `release/vps-updater-*` 分支运行 `.github/workflows/vps-build.yml`，构建 Windows、macOS arm64 与 macOS x86_64 的纯程序更新包；Mac arm64 也可在本机用 PyInstaller 构建。在线更新包不允许包含 data、数据库、Excel、PDF 或发布私钥；`package_update.py` 和客户端均执行检查。
+提升 app.py 版本号后，在 `release/vps-updater-*` 分支运行 `.github/workflows/vps-build.yml`，构建 Windows、macOS arm64 与 macOS x86_64 的纯程序更新包。Windows 使用 PyInstaller onefile，`package_update.py` 接收 `dist/BKTC_Ledger.exe` 并生成只含根目录 EXE 的 ZIP；macOS 仍打包 `.app`。Mac arm64 也可在本机用 PyInstaller 构建。在线更新包不允许包含 data、数据库、Excel、PDF 或发布私钥；打包脚本和客户端均执行检查。
 
 ```sh
 release_version=1.15.2

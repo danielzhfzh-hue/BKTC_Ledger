@@ -1,5 +1,5 @@
 @echo off
-REM BKTC_Ledger Windows build (onedir). ASCII-only to avoid cmd encoding issues.
+REM BKTC_Ledger Windows build (onefile). ASCII-only to avoid cmd encoding issues.
 REM Needs Python 3.11 or 3.12 on Win10/11. See README_win.md.
 cd /d "%~dp0"
 
@@ -27,15 +27,14 @@ if errorlevel 1 (
   pause & exit /b 1
 )
 
-echo === PyInstaller build (onedir, unsigned) ===
-pyinstaller --noconfirm --windowed --clean --name BKTC_Ledger --add-data "ui;ui" --collect-all webview --hidden-import "webview.platforms.edgechromium" app.py
-python create_portable_starter.py dist\BKTC_Ledger
+echo === PyInstaller build (onefile, unsigned) ===
+pyinstaller --noconfirm --windowed --clean --onefile --name BKTC_Ledger --add-data "ui;ui" --collect-all webview --hidden-import "webview.platforms.edgechromium" app.py
 if errorlevel 1 (
-  echo [X] Failed to create starter DB/XLSX.
+  echo [X] PyInstaller build failed.
   pause & exit /b 1
 )
 
 echo.
-echo === Done. Output: dist\BKTC_Ledger\ (includes starter DB/XLSX) ===
+echo === Done. Output: dist\BKTC_Ledger.exe ===
 echo See README_win.md for SmartScreen / antivirus / data-file notes.
 pause

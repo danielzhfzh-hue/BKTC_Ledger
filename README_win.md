@@ -7,8 +7,8 @@
 
 ## 直接启动
 
-- Release 压缩包：完整解压后双击 `BKTC_Ledger\BKTC_Ledger.exe`，不要只复制 exe。
-- 源码压缩包：双击 `启动.bat`；脚本会检查 Python、按需安装依赖，并在缺失时创建 `data\BKTC_Ledger.db` 及其初始 Excel 导出文件。
+- Release ZIP：解压后双击根目录中唯一的 `BKTC_Ledger.exe`。这是单文件程序，不需要保留依赖目录；数据库和导出文件仍单独保存在程序目录的 `data\` 中。
+- 源码压缩包：双击 `启动.bat`；脚本会检查 Python、按需安装依赖，并在缺失时创建 `data\BKTC_Ledger.db`。
 
 ## 构建
 
@@ -18,7 +18,7 @@
 build_win.bat
 ```
 
-脚本会建立 `.venv`、安装 `pywebview openpyxl pyinstaller`，并生成 `dist\BKTC_Ledger\`。分发时必须复制整个文件夹，而不是只复制 exe；数据库及其 Excel 导出文件位于同级 `data\` 子目录。
+脚本会建立 `.venv`、安装 `pywebview openpyxl pyinstaller`，并生成单个 `dist\BKTC_Ledger.exe`。该文件已包含程序依赖；数据库及 Excel 导出文件仍保存在 exe 旁的 `data\` 子目录，不会打入程序。
 
 GitHub Actions 是推荐构建路径：Windows 与 macOS 均会先运行可靠性测试，再打包产物。
 标签发布时 Windows 产物使用 `.zip`，可直接用 Win11 资源管理器解压。
@@ -29,14 +29,16 @@ GitHub Actions 是推荐构建路径：Windows 与 macOS 均会先运行可靠�
 
 ## 首次选择数据
 
-推荐给数据库使用 ASCII 文件名，例如 `ledger.db`：
+第一次启动 Release 程序时，如果 exe 旁的 `data\` 下没有数据库，会提示选择已有数据库，或在 `data\BKTC_Ledger.db` 新建空数据库。存在标准名数据库时会直接使用；只有一个其他名称的 SQLite 数据库时也会自动使用。选择“取消”会退出程序。选定的数据库路径只绑定到当前 exe 所在程序目录，复制或移动到其他程序目录后会重新询问。
+
+推荐给外置数据库使用 ASCII 文件名，例如 `ledger.db`：
 
 - 界面：设置 →「打开 / 迁移…」选择 `ledger.db`；若只有旧 `ledger.records.json`，直接选择它，应用会生成同目录 `ledger.db` 并保留原 JSON。
 - 文件选择器不可用时：把完整路径粘贴到设置页输入框，再点「应用路径」。
 - 环境变量：`BKTC_DATABASE=D:\data\ledger.db`。
 - 命令行：`BKTC_Ledger.exe --database "D:\data\ledger.db"`。
 
-界面选择或粘贴的数据库路径会保存到当前 Windows 用户的 `%APPDATA%\BKTC_Ledger\config.json`，下次双击启动会自动恢复；命令行参数和环境变量优先于该配置。Excel 不单独关联：`ledger.db` 始终导出为同目录下的 `ledger.xlsx`。
+界面选择或粘贴的数据库路径会保存到当前 Windows 用户的 `%APPDATA%\BKTC_Ledger\config.json`，并记录当时的程序目录；同一程序目录下次启动会恢复该选择。移动到另一程序目录会要求重新选择。命令行参数和环境变量优先于该配置。Excel 不单独关联：`ledger.db` 始终导出为同目录下的 `ledger.xlsx`。
 
 设置页的“当前操作人”也保存在该配置中。审计从 v1.5.0 启用时点开始，不回填旧数据；之后每次成功保存的新增、修改和删除可在“审计记录”页面查询和导出。
 
@@ -44,9 +46,9 @@ GitHub Actions 是推荐构建路径：Windows 与 macOS 均会先运行可靠�
 
 旧版 `BKTC_STORE=<records.json>` / `--store <records.json>` 仍可用于一次性迁移。
 
-本机交付包的 `data\BKTC_Ledger.db` / `data\BKTC_Ledger.xlsx` 是当前项目数据；公开 GitHub Release 仍不上传客户数据。复制数据库前先退出应用，或复制 `备份/` 中的完整快照，避免遗漏 WAL 中尚未归档的事务。
+本机交付包的 `data\BKTC_Ledger.db` / `data\BKTC_Ledger.xlsx` 是当前项目数据；公开 GitHub Release 不上传客户数据。复制数据库前先退出应用，或复制 `备份/` 中的完整快照，避免遗漏 WAL 中尚未归档的事务。
 
-如果程序目录位于 `Program Files`、只读同步目录或受控文件夹，Windows 版会自动把缺少写权限的内置数据库复制到 `%LOCALAPPDATA%\BKTC_Ledger\data`，并在设置中显示实际使用路径，请以设置页显示的路径为准。导出台账时如果 `BKTC_Ledger.xlsx` 正被 Excel 打开或标记为只读，应用会先保存数据库，再在同一目录生成带时间戳的备用 XLSX，并显示其完整路径；关闭 Excel 后即可重新导出到标准文件。
+首次在没有数据库的目录选择“新建”时，程序目录需要允许写入；若位于 `Program Files`、只读同步目录或受控文件夹，请先将整个程序目录移到可写位置，或选择已有外部数据库。若已有的程序旁数据库无法写入，Windows 版会将它复制到 `%LOCALAPPDATA%\BKTC_Ledger\data`，并在设置中显示实际路径。导出台账时如果 `BKTC_Ledger.xlsx` 正被 Excel 打开或标记为只读，应用会先保存数据库，再在同一目录生成带时间戳的备用 XLSX，并显示其完整路径；关闭 Excel 后即可重新导出到标准文件。
 
 ## Windows 首次运行警告
 

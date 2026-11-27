@@ -23,12 +23,17 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install dependencies
-        run: pip install pywebview openpyxl pyinstaller
+        run: pip install -r requirements.txt pyinstaller
       - name: Run reliability tests
         run: python -m unittest discover -s tests -v
-      - name: Build with PyInstaller (onedir)
-        # separator: ';' on Windows, ':' on macOS
-        run: pyinstaller --noconfirm --windowed --clean --name BKTC_Ledger --add-data "ui${{ runner.os == 'Windows' && ';' || ':' }}ui" --collect-all webview --hidden-import "webview.platforms.edgechromium" app.py
+      - name: Build with PyInstaller
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            pyinstaller --noconfirm --windowed --clean --onefile --name BKTC_Ledger --add-data "ui;ui" --collect-all webview --hidden-import "webview.platforms.edgechromium" app.py
+          else
+            pyinstaller --noconfirm --windowed --clean --name BKTC_Ledger --add-data "ui:ui" --collect-all webview --hidden-import "webview.platforms.edgechromium" app.py
+          fi
       - name: Set macOS bundle version
         if: runner.os == 'macOS'
         shell: bash
@@ -40,8 +45,9 @@ jobs:
           plutil -replace CFBundleName -string "上海康肯销售订单管理系统" dist/BKTC_Ledger.app/Contents/Info.plist
           codesign --force --deep --sign - dist/BKTC_Ledger.app
       - name: Add portable starter database and workbook
+        if: runner.os == 'macOS'
         shell: bash
-        run: python create_portable_starter.py "${{ runner.os == 'Windows' && 'dist/BKTC_Ledger/data' || 'dist/data' }}"
+        run: python create_portable_starter.py dist/data
       - uses: actions/upload-artifact@v4
         with:
           name: BKTC_Ledger-${{ runner.os }}
@@ -54,7 +60,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             PACKAGE="BKTC_Ledger-${RUNNER_OS}.zip"
-            7z a "$PACKAGE" ./dist/*
+            (cd dist && 7z a -tzip "../$PACKAGE" BKTC_Ledger.exe)
           else
             PACKAGE="BKTC_Ledger-${RUNNER_OS}.tar.gz"
             tar -czf "$PACKAGE" -C dist .

@@ -15,8 +15,8 @@
 
 ## 日常工作流
 
-1. macOS 双击 `启动.command`；Windows Release 完整解压后双击 `BKTC_Ledger.exe`，源码包双击 `启动.bat`（会在 `data/` 缺失时创建空白数据库及其初始 Excel 导出文件）。
-2. 首次使用可直接打开发布包内的数据库，或在「设置」选择本地 `.db`（也可选择旧 `*.records.json` 自动迁移）；选择会保存到当前用户配置并在下次启动恢复。
+1. macOS 双击 `启动.command`；Windows Release ZIP 解压后双击其中唯一的 `BKTC_Ledger.exe`，源码包双击 `启动.bat`。
+2. Windows 程序目录已有 `data/` 数据库时会直接使用；没有时首次启动会询问选择已有数据库，或在程序目录的 `data/` 下新建空库。外部数据库选择会记在当前程序目录对应的用户配置中；移动到另一个程序目录后会重新询问。设置页也可切换数据库，并兼容旧 `*.records.json` 迁移。
 3. 在「订单中心」点「＋ 新建订单」，一次填写订单头、设备、首批发货和付款条件，自动建立六表记录与稳定记录 ID。
 4. 在订单中心选中左侧高亮订单，点「编辑订单」维护订单头，在详情的「付款条件」中维护完整条款；设备、发货、开票和回款仍在对应业务页编辑。五张子表的客户由 JOB 自动带入，批次合计、合同汇总、验收状态、应收日、回款状态和超期天数都会自动重算。
 5. 点「保存数据库」；有错误时应用会切回摘要页并拒绝写入。
@@ -61,8 +61,8 @@
 ```text
 data/                  本机唯一工作数据库与最新 Excel 导出（不上传 GitHub）
 data/备份/             当前数据库的回滚快照；应用运行时另按策略轮换快照
-releases/updates/      最近保留的在线更新包（不含业务数据库）
-releases/builds/       本机安装包与本地构建产物；发布前需单独确认版本
+releases/updates/      各平台最新在线更新包，版本与校验值见 HANDOFF.md
+releases/builds/       各平台最新可执行程序，保留版本与更新包对应
 output/、outputs/      用户生成的报价单、汇总演示文稿等交付文件
 app.py                 pywebview 桌面壳与本地 API
 core.py                六表模型、派生、业务校验、台账导出
@@ -72,7 +72,7 @@ move_in_request.py      装置搬入依頼書 XLSX 生成器
 build_ledger_main.py   导航页/未回收表/JOB 页生成引擎
 ui/                    HTML / CSS / JavaScript 界面
 tests/                 数据库、桌面 API 和生成引擎回归测试
-create_portable_starter.py  发布包空白 DB/XLSX 生成器
+create_portable_starter.py  macOS 发布包空白 DB/XLSX 生成器
 ```
 
 依赖为 Python 3.11+、pywebview 与 openpyxl。应用界面使用 Kanken 参考色：主蓝 `#004494`、青绿 `#13BCBC`、近黑 `#1C1C1C`，字体优先 `Noto Sans SC` 并提供系统中文字体回退。
@@ -91,6 +91,6 @@ node --check ui/app.js
 
 VPS 在线更新及程序包发布流程见 [UPDATES.md](UPDATES.md)。客户端从 VPS 获取签名清单，更新包仅包含程序，本地数据库不上传。更新与项目当前状态见 [HANDOFF.md](HANDOFF.md)。
 
-真实 `.db`、`.db-wal`、`.db-shm`、`*.records.json`、`.xlsx` 与 `备份/` 已被 `.gitignore` 排除，客户数据不会上传 GitHub。程序会优先使用可执行文件旁的 `data/`；本机源码和 Mac App 会固定使用项目内 `BKTC_Ledger/data/`，不会把 `/tmp` 临时路径当作长期数据库。GitHub Actions 在 macOS/Windows 上构建公开程序包；在线更新包不包含客户数据库，数据库留在用户原路径。应用内更新先校验并暂存程序包，为当前 SQLite 数据库创建一致性快照（包含 WAL 中已提交的事务），成功启动并加载数据库后才完成替换；若启动/加载失败，会恢复旧程序、数据库和 Excel。更新前数据库快照保存在用户配置目录的 `更新备份/` 下。
+真实 `.db`、`.db-wal`、`.db-shm`、`*.records.json`、`.xlsx` 与 `备份/` 已被 `.gitignore` 排除，客户数据不会上传 GitHub。Windows onefile 程序优先使用可执行文件旁 `data/` 中唯一或标准命名的数据库；若没有可用数据库，首次启动会要求选择已有文件或明确选择在 `data/` 下新建。已选外部数据库只在同一程序目录下自动恢复。命令行参数和环境变量仍可显式指定路径。本机源码和 Mac App 会固定使用项目内 `BKTC_Ledger/data/`，不会把 `/tmp` 临时路径当作长期数据库。Windows 发布程序为单个 EXE，在线更新 ZIP 也只含根目录的 EXE；macOS 保持 `.app`。在线更新包不包含客户数据库，数据库留在用户原路径。应用内更新先校验并暂存程序包，为当前 SQLite 数据库创建一致性快照（包含 WAL 中已提交的事务），成功启动并加载数据库后才完成替换；若启动/加载失败，会恢复旧程序、数据库和 Excel。更新前数据库快照保存在用户配置目录的 `更新备份/` 下。
 
-历史审计快照见 [AUDIT.md](AUDIT.md)。Windows 说明见 [README_win.md](README_win.md)。
+2026-11-05 UI/UX 审计记录见 [UI_UX_ERP_AUDIT_2026-11-05.md](UI_UX_ERP_AUDIT_2026-11-05.md)。Windows 说明见 [README_win.md](README_win.md)。

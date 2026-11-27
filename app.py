@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-__version__ = "1.15.2"
+__version__ = "1.15.4"
 APP_DISPLAY_NAME = "上海康肯销售订单管理系统"
 REPO = "danielzhfzh-hue/BKTC_Ledger"
 CANONICAL_PROJECT_ROOT = "/Users/danielzhu/projects/订单整理/BKTC_Ledger"
@@ -85,23 +85,25 @@ def _load_config(path=None):
         )
     if isinstance(raw.get("operator_name"), str) and raw["operator_name"].strip():
         config["operator_name"] = raw["operator_name"].strip()
+    if isinstance(raw.get("application_dir"), str) and raw["application_dir"].strip():
+        config["application_dir"] = os.path.abspath(
+            os.path.expanduser(raw["application_dir"])
+        )
     return config
 
 
-def _save_config(database_path, path=None, operator_name=None):
+def _save_config(database_path, path=None, operator_name=None, application_dir=None):
     path = os.path.abspath(os.path.expanduser(path or _default_config_path()))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary = path + ".tmp"
+    config = {
+        "database_path": os.path.abspath(database_path),
+        "operator_name": str(operator_name or getpass.getuser()).strip(),
+    }
+    if application_dir:
+        config["application_dir"] = os.path.abspath(application_dir)
     with open(temporary, "w", encoding="utf-8") as f:
-        json.dump(
-            {
-                "database_path": os.path.abspath(database_path),
-                "operator_name": str(operator_name or getpass.getuser()).strip(),
-            },
-            f,
-            ensure_ascii=False,
-            indent=2,
-        )
+        json.dump(config, f, ensure_ascii=False, indent=2)
     os.replace(temporary, path)
 
 
@@ -254,6 +256,70 @@ def _application_install_dir(executable=None, platform_name=None, frozen=None):
     return os.path.dirname(executable_path)
 
 
+def _same_application_dir(left, right):
+    if not left or not right:
+        return False
+    return os.path.normcase(os.path.abspath(left)) == os.path.normcase(os.path.abspath(right))
+
+
+def _windows_local_database(install_dir):
+    data_dir = os.path.join(install_dir, "data")
+    try:
+        candidates = sorted(
+            os.path.join(data_dir, name) for name in os.listdir(data_dir)
+            if name.lower().endswith((".db", ".sqlite", ".sqlite3"))
+            and os.path.isfile(os.path.join(data_dir, name))
+        )
+    except OSError:
+        return None
+    preferred = os.path.join(data_dir, "BKTC_Ledger.db")
+    if os.path.isfile(preferred):
+        return preferred
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _choose_windows_startup_database(install_dir):
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        create_local = messagebox.askyesnocancel(
+            APP_DISPLAY_NAME,
+            "当前程序目录的 data 文件夹中没有数据库。\n\n"
+            "选择“是”：在程序目录下新建空数据库。\n"
+            "选择“否”：手动选择已有数据库。\n"
+            "选择“取消”：退出程序。",
+            parent=root,
+        )
+        if create_local is None:
+            return None
+        if create_local:
+            data_dir = os.path.join(install_dir, "data")
+            database_path = os.path.join(data_dir, "BKTC_Ledger.db")
+            if not _path_is_writable(database_path):
+                messagebox.showerror(
+                    APP_DISPLAY_NAME,
+                    "无法在程序目录下创建数据库。请将程序移到可写文件夹后重试，"
+                    "或重新启动并选择一个已有数据库。",
+                    parent=root,
+                )
+                return None
+            return database_path
+        return filedialog.askopenfilename(
+            parent=root,
+            title="选择 Ledger 数据库",
+            filetypes=[
+                ("Ledger 数据库", "*.db *.sqlite *.sqlite3"),
+                ("旧版 JSON 数据", "*.records.json *.json"),
+                ("所有文件", "*.*"),
+            ],
+        ) or None
+    finally:
+        root.destroy()
+
+
 def _move_in_request_output_dir():
     """Choose the installation-local move-in request directory.
 
@@ -357,12 +423,13 @@ def schema_for_js():
 class Api:
     def __init__(self, data_path, legacy_json_path=None, config_path=None,
                  operator_name=None, update_health_marker=None,
-                 update_result_file=None):
+                 update_result_file=None, application_dir=None):
         self.xlsx_path = ""
         self.database_path = ""
         self.database_revision = None
         self.legacy_json_path = None
         self.config_path = config_path
+        self.application_dir = os.path.abspath(application_dir) if application_dir else None
         self.operator_name = str(operator_name or getpass.getuser()).strip() or "unknown"
         self._editable_import = None
         self.update_health_marker = update_health_marker
@@ -381,7 +448,9 @@ class Api:
         self.xlsx_path = _xlsx_path_for_database(new_db)
         self.database_revision = database.get_revision(new_db) if os.path.exists(new_db) else None
         if self.config_path:
-            _save_config(self.database_path, self.config_path, self.operator_name)
+            _save_config(
+                self.database_path, self.config_path, self.operator_name, self.application_dir
+            )
         return True
 
     def _save_database(self, data, rules=None, audit_context=None, source="manual_save"):
@@ -462,7 +531,10 @@ class Api:
         config_warning = None
         if self.config_path:
             try:
-                _save_config(self.database_path, self.config_path, self.operator_name)
+                _save_config(
+                    self.database_path, self.config_path, self.operator_name,
+                    self.application_dir,
+                )
             except OSError as exc:
                 config_warning = f"路径已切换，但无法保存下次启动设置：{exc}"
         return {"store_path": self.database_path, "database_path": self.database_path,
@@ -785,7 +857,9 @@ class Api:
             raise RuntimeError("操作人不能为空")
         self.operator_name = name
         if self.config_path:
-            _save_config(self.database_path, self.config_path, self.operator_name)
+            _save_config(
+                self.database_path, self.config_path, self.operator_name, self.application_dir
+            )
         return {"ok": True, "operator_name": self.operator_name}
 
     def get_audit_events(self, filters=None, limit=500, offset=0):
@@ -1029,11 +1103,29 @@ def main():
         if target:
             updater.finish_cleanup(os.path.dirname(config_path), target)
 
-    data_path = (
+    explicit_data_path = (
         args.database or args.store or os.environ.get("BKTC_DATABASE")
-        or os.environ.get("BKTC_STORE") or config.get("database_path")
-        or DEFAULT_DATABASE
+        or os.environ.get("BKTC_STORE")
     )
+    application_dir = (
+        _application_install_dir() if os.name == "nt" and IS_FROZEN else None
+    )
+    if explicit_data_path:
+        data_path = explicit_data_path
+    elif application_dir:
+        configured_path = config.get("database_path")
+        if (configured_path
+                and _same_application_dir(config.get("application_dir"), application_dir)
+                and os.path.isfile(configured_path)):
+            data_path = configured_path
+        else:
+            data_path = _windows_local_database(application_dir)
+            if not data_path:
+                data_path = _choose_windows_startup_database(application_dir)
+                if not data_path:
+                    return
+    else:
+        data_path = config.get("database_path") or DEFAULT_DATABASE
     data_path = _prefer_canonical_mac_data(data_path, "BKTC_Ledger.db")
     data_path = _resolve_windows_database_path(data_path)
     legacy_json = DEFAULT_LEGACY_JSON if data_path == DEFAULT_DATABASE else None
@@ -1042,6 +1134,7 @@ def main():
         operator_name=config.get("operator_name"),
         update_health_marker=args.update_health_marker,
         update_result_file=args.update_result_file,
+        application_dir=application_dir,
     )
     webview.create_window(
         APP_DISPLAY_NAME,

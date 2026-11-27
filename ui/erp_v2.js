@@ -92,6 +92,12 @@
     return '<span class="erp-progress"><i><b style="width:' + value + '%"></b></i><span>' + value + '%</span></span>';
   }
 
+  function orderContentLines(value) {
+    return s(value).split(/[;；,，、\r\n]+/).map(function (part) {
+      return part.trim();
+    }).filter(Boolean).join("\n");
+  }
+
   function renderRecent() {
     if (!$("erpRecentOrders")) return;
     const q = s($("erpDashboardFilter")?.value).toLowerCase();
@@ -101,7 +107,7 @@
     $("erpRecentCount").textContent = rows.length + " / " + snapshots().length + " 个订单";
     $("erpRecentOrders").innerHTML = rows.map(function (x) {
       return '<tr data-job="' + esc(x.job) + '"><td><b>' + esc(x.job) + '</b></td><td>' + esc(x.customer) +
-        '</td><td>' + esc(x.content) + '</td><td>' + money(x.total_untaxed, x.currency) +
+        '</td><td class="erp-order-content">' + esc(orderContentLines(x.content)) + '</td><td>' + money(x.total_untaxed, x.currency) +
         '</td><td><span class="erp-stage-pill">' + esc(x.stage) + '</span></td><td>' + x.shipped_count + '/' + x.device_count +
         '</td><td>' + x.accepted_count + '/' + x.device_count + '</td><td>' + progress(x.invoice_pct) +
         '</td><td>' + progress(x.paid_pct) + '</td><td><span class="risk ' + x.risk_level + '">' + esc(x.risk_label) + '</span></td></tr>';

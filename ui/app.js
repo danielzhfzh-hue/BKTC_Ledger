@@ -285,6 +285,19 @@ function renderAll() {
   };
   setBadge("badgeStore", !!state.storePath, "已连接", "未连接");
   setBadge("badgeXlsx", state.xlsxExists, "已生成", "未生成");
+  const sidebarStore = $("erpSidebarStore");
+  if (sidebarStore) sidebarStore.textContent = state.storePath ? "本地数据库 · 已连接" : "数据库未连接";
+  const storeDot = document.querySelector(".erp-demo-dot");
+  if (storeDot) {
+    storeDot.classList.toggle("connected", !!state.storePath);
+    storeDot.classList.toggle("disconnected", !state.storePath);
+  }
+  const operatorName = String(state.operatorName || "当前操作人").trim() || "当前操作人";
+  if ($("erpSidebarOperator")) $("erpSidebarOperator").textContent = operatorName;
+  if ($("erpAvatar")) {
+    const parts = operatorName.split(/\s+/);
+    $("erpAvatar").textContent = (parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : operatorName.slice(0, 2)).toUpperCase();
+  }
   $("setStore").textContent = state.storePath || "（未选择）";
   $("setXlsx").textContent = state.xlsxPath || "（由数据库自动确定）";
   if (document.activeElement !== $("setStoreInput")) {

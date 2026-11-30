@@ -177,20 +177,29 @@
     $("erpOrderCount").textContent = rows.length + " / " + snapshots().length + " 个订单";
     $("erpOrderCsv").disabled = !rows.length;
     const totals = Object.create(null);
+    const contracts = new Map((state.data["合同订单"] || []).map((row) => [s(row["JOB No"]), row]));
+    const deviceRows = state.data["设备台账"] || [];
     $("erpOrderRows").innerHTML = rows.map(function (x) {
-      totals[x.currency] = (totals[x.currency] || 0) + Math.round(x.total_untaxed * 100);
+      totals[x.currency] = (totals[x.currency] || 0) + Math.round(x.expected_gross * 100);
       const next = nextActions.get(x.job);
-      return '<tr data-job="' + esc(x.job) + '"><td><button class="erp-text-button erp-job" data-job="' + esc(x.job) + '">' + esc(x.job) +
-        '</button></td><td>' + esc(x.customer) + '</td><td class="erp-order-content">' + esc(orderContentLines(x.content)) +
-        '</td><td class="numeric">' + esc(money(x.total_untaxed, x.currency)) + '</td><td><span class="erp-stage-pill">' + esc(x.stage) +
-        '</span></td><td class="numeric">' + x.shipped_count + '/' + x.device_count + '</td><td class="numeric">' + x.accepted_count + '/' + x.device_count +
-        '</td><td>' + progress(x.invoice_pct) + '</td><td>' + progress(x.paid_pct) + '</td><td><span class="risk ' +
-        esc(x.risk_level) + '">' + esc(x.risk_label) + '</span></td><td class="erp-table-action">' +
+      const contract = contracts.get(x.job) || {};
+      const po = deviceRows.find((row) => s(row["JOB No"]) === x.job && s(row["PO No"]))?.["PO No"] || "—";
+      const recent = orderEvents.get(x.job)?.[0];
+      const updated = recent?.date || parseDateInput(contract["合同生效日"]).value || "";
+      const rail = Array.from({ length: 6 }, (_, i) => '<i class="' +
+        (i < x.stage_index ? "done" : i === x.stage_index ? "current" : "") + '"></i>').join("");
+      return '<tr data-job="' + esc(x.job) + '"><td class="erp-order-number"><button class="erp-text-button erp-job" data-job="' + esc(x.job) + '">' + esc(x.job) +
+        '</button><small>' + esc(po) + '</small></td><td class="erp-order-content"><strong>' + esc(x.customer) + '</strong><small>' + esc(orderContentLines(x.content)) +
+        '</small></td><td class="erp-contract-value">' + esc(money(x.expected_gross, x.currency)) + '<small>待收 ' +
+        esc(money(x.outstanding, x.currency)) + '</small></td><td><span class="erp-link-rail" aria-label="业务进度">' + rail +
+        '</span></td><td class="erp-stage-cell"><span class="erp-stage-pill ' + esc(x.risk_level) + '">' + esc(x.stage) + '</span><small>' + esc(x.risk_label) +
+        '</small></td><td class="erp-table-action">' +
         (next ? '<button class="erp-text-button" data-job="' + esc(x.job) + '" data-archive-tab="' + actionTab(next) +
-          '">' + esc(next.title) + '</button>' : "—") + '</td></tr>';
-    }).join("") || '<tr><td colspan="11" class="erp-table-empty">没有匹配订单</td></tr>';
-    $("erpOrderTotals").innerHTML = rows.length ? '<tr><th scope="row" colspan="3">筛选结果合计</th><td class="numeric">' +
-      Object.entries(totals).map(([currency, cents]) => esc(money(cents / 100, currency))).join('<br>') + '</td><td colspan="7"></td></tr>' : "";
+          '">' + esc(next.title) + '</button>' : "—") + '</td><td class="erp-update-date">' + esc(updated || "—") +
+        (recent ? '<small>' + esc(flowLabels[recent.node.type] || "更新") + '</small>' : "") + '</td></tr>';
+    }).join("") || '<tr><td colspan="7" class="erp-table-empty">没有匹配订单</td></tr>';
+    $("erpOrderTotals").innerHTML = rows.length ? '<tr><th scope="row" colspan="2">筛选结果合计</th><td class="numeric">' +
+      Object.entries(totals).map(([currency, cents]) => esc(money(cents / 100, currency))).join('<br>') + '</td><td colspan="4"></td></tr>' : "";
   }
 
   function actionLane(item) {
@@ -201,20 +210,28 @@
     return actionLanes[item.type]?.[1] || "总览";
   }
 
+  function taskDueLabel(date, today) {
+    const delta = Math.round((Date.parse(date + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 86400000);
+    if (delta === 0) return "今天";
+    if (delta === 1) return "明天";
+    if (delta > 1 && delta < 7) return "周" + "日一二三四五六"[new Date(date + "T00:00:00Z").getUTCDay()];
+    return Number(date.slice(5, 7)) + " 月 " + Number(date.slice(8, 10)) + " 日";
+  }
+
   function renderWorkList() {
     const actions = erpWorkspace?.actions || [];
     const lanes = ["", "设备", "发货", "验收", "财务", "手工待办"];
     $("erpWorkFilters").innerHTML = lanes.map((lane) => filterTab("data-work-lane", lane, lane || "全部待办",
       lane ? actions.filter((item) => actionLane(item) === lane).length : actions.length, lane === workLane)).join("");
     const today = erpWorkspace.as_of;
-    const week = new Date(today + "T00:00:00Z");
-    week.setUTCDate(week.getUTCDate() + 7);
-    const soon = week.toISOString().slice(0, 10);
-    const groups = { "已逾期": [], "今天": [], "未来 7 天": [], "稍后": [], "无截止日": [] };
+    const todayDate = new Date(today + "T00:00:00Z");
+    const weekDaysLeft = (7 - todayDate.getUTCDay()) % 7;
+    const groups = { "已逾期": [], "今天": [], "明天": [], "本周": [], "之后": [], "无截止日": [] };
     for (const item of actions) {
       if (workLane && actionLane(item) !== workLane) continue;
       const date = item.due_date;
-      const group = !date ? "无截止日" : date < today ? "已逾期" : date === today ? "今天" : date <= soon ? "未来 7 天" : "稍后";
+      const delta = date ? Math.round((Date.parse(date + "T00:00:00Z") - todayDate.getTime()) / 86400000) : null;
+      const group = !date ? "无截止日" : delta < 0 ? "已逾期" : delta === 0 ? "今天" : delta === 1 ? "明天" : delta <= weekDaysLeft ? "本周" : "之后";
       groups[group].push(item);
     }
     $("erpWorkList").innerHTML = Object.entries(groups).filter(([, items]) => items.length).map(([label, items]) =>
@@ -227,9 +244,10 @@
         const tools = x.manual ? '<div class="erp-work-tools"><button data-work-postpone="' + esc(x.source_id) +
           '">延期</button><button data-work-complete="' + esc(x.source_id) + '">完成</button></div>' : "";
         return '<div class="erp-work-row"><i class="erp-priority ' + esc(x.priority) + '" aria-hidden="true"></i><div>' +
-          taskTitle + '<small class="erp-row-meta">' + esc(context) + '</small></div><div class="erp-task-date">' +
-          (x.amount ? '<b>' + esc(money(x.amount, x.currency)) + '</b>' : "") +
-          '<time>' + esc(x.due_date) + '</time>' + tools + '</div></div>';
+          taskTitle + '<small class="erp-row-meta">' + esc(context) + '</small></div><span class="erp-work-context">' +
+          (x.amount ? esc(money(x.amount, x.currency)) : "") + '</span><div class="erp-task-date' + (x.due_date && x.due_date <= today ? ' hot' : '') + '">' +
+          (x.due_date ? '<time datetime="' + esc(x.due_date) + '">' + esc(taskDueLabel(x.due_date, today)) + '</time>' : "") +
+          tools + '</div><span class="erp-task-arrow" aria-hidden="true">›</span></div>';
       }).join("") + '</section>').join("") || '<p class="erp-table-empty">暂无待办</p>';
   }
 
@@ -248,29 +266,30 @@
   function renderActivity() {
     const recent = [...orderEvents.values()].flat().filter((entry) => entry.date <= erpWorkspace.as_of);
     recent.sort((a, b) => b.date.localeCompare(a.date) || b.order.job.localeCompare(a.order.job));
-    $("erpActivityList").innerHTML = recent.slice(0, 10).map(({ order, node, date }) =>
+    $("erpActivityList").innerHTML = recent.slice(0, 8).map(({ order, node, date }) =>
       '<button class="erp-activity-row" data-job="' + esc(order.job) + '" data-archive-tab="' + flowTabs[node.type] +
-      '"><time datetime="' + date + '">' + date.slice(5) + '</time><span><b>' + flowLabels[node.type] +
-      '</b><small class="erp-row-meta">' + esc([order.job, order.customer, node.type === "order" ? "" : node.label].filter(Boolean).join(" · ")) +
-      '</small></span><span class="erp-activity-amount">' + (node.amount ? esc(money(node.amount, order.currency)) : "") +
-      '</span></button>').join("") || '<p class="erp-table-empty">暂无近期业务记录</p>';
+      '"><time datetime="' + date + '">' + date.slice(5) + '</time><span><span class="erp-activity-line"><b>' + flowLabels[node.type] +
+      '</b><span class="erp-activity-amount">' + (node.amount ? esc(money(node.amount, order.currency)) : "") +
+      '</span></span><small class="erp-row-meta">' + esc([order.job, order.customer, node.type === "order" ? "" : node.label].filter(Boolean).join(" · ")) +
+      '</small></span></button>').join("") || '<p class="erp-table-empty">暂无近期业务记录</p>';
   }
 
   function renderDashboard() {
     if (!erpWorkspace) return;
     const k = erpWorkspace.kpis;
-    $("erpToday").textContent = new Date(erpWorkspace.as_of + "T00:00:00").toLocaleDateString(window.I18N?.locale?.() || "zh-CN",
-      { year: "numeric", month: "long", day: "numeric", weekday: "short" });
+    const openEntries = Object.entries(k.open_amounts || {}).filter(([, value]) => Math.abs(Number(value) || 0) > 0.0001);
+    const receivableValue = openEntries.length ? money(openEntries[0][1], openEntries[0][0]) : money(0, "RMB");
+    const receivableSub = openEntries.slice(1).map(([currency, value]) => money(value, currency)).concat("查看应收与现金流").join(" · ");
     const kpis = [
       ["订单", k.orders, "全部订单", "orders", ""],
       ["待办事项", k.action_count, k.high_action_count + " 项高优先级", "work", k.high_action_count ? "danger" : ""],
       ["待发货", k.pending_ship_orders, "尚未完成出货的订单", "ship", ""],
       ["待验收", k.pending_accept_devices + " 台", "已发货未验收设备", "accept", ""],
-      ["应收", formatAmounts(k.open_amounts), "查看应收与现金流", "finance", ""]
+      ["应收", receivableValue, receivableSub, "finance", ""]
     ];
     $("erpKpis").innerHTML = kpis.map(([label, value, sub, target, tone]) =>
       '<button class="erp-kpi ' + tone + '" data-kpi="' + target + '"><span class="label">' + label +
-      '</span><span class="value">' + esc(value) + '</span><span class="sub">' + sub + '</span></button>').join("");
+      '</span><span class="value">' + esc(value) + '</span><span class="sub">' + esc(sub) + '</span></button>').join("");
     renderWorkList();
     renderActivity();
   }
@@ -881,8 +900,12 @@
     const related = relatedView && currentView === relatedView.tab;
     const parent = archive ? '<button data-return="origin">' + esc(orderOrigin?.view || "订单中心") + '</button>' :
       related ? '<button data-return="archive">' + esc(selectedJob) + '</button>' : "";
+    const asOf = erpWorkspace?.as_of || "";
+    const weekDay = asOf ? "日一二三四五六"[new Date(asOf + "T00:00:00Z").getUTCDay()] : "";
+    const date = currentView === "工作台" && asOf
+      ? '<span class="erp-header-date">' + Number(asOf.slice(5, 7)) + ' 月 ' + Number(asOf.slice(8, 10)) + ' 日&nbsp;周' + weekDay + '</span>' : "";
     const markup = parent + (parent ? '<span aria-hidden="true">/</span>' : "") +
-      '<strong tabindex="-1">' + esc(archive ? selectedJob : displayName) + '</strong>';
+      '<strong tabindex="-1">' + esc(archive ? selectedJob : displayName) + '</strong>' + date;
     if (location.dataset.markup === markup) return;
     location.dataset.markup = markup;
     location.innerHTML = markup;

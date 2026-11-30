@@ -1,4 +1,5 @@
 import contextlib
+import csv
 import io
 import json
 import hashlib
@@ -17,6 +18,26 @@ from create_portable_starter import create_starter_files
 
 
 class ApiMigrationTests(unittest.TestCase):
+    def test_order_csv_preserves_visible_order_currencies_and_literal_cells(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(Path, "home", return_value=Path(tmp)):
+            api = app.Api(str(Path(tmp) / "ledger.db"))
+            result = api.export_order_csv([
+                {"job": "26BS002", "customer": " =1+1", "content": "型号, 说明\n第二行",
+                 "currency": "USD", "total_untaxed": -10.5},
+                {"job": "26BS001", "customer": "康肯", "currency": "RMB", "total_untaxed": 250},
+            ])
+            path = Path(result["path"])
+            self.assertEqual(path.parent, Path(tmp) / "Downloads")
+            self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbf"))
+            with path.open(encoding="utf-8-sig", newline="") as exported:
+                rows = list(csv.DictReader(exported))
+            self.assertEqual(result["rows"], 2)
+            self.assertEqual([row["JOB"] for row in rows], ["26BS002", "26BS001"])
+            self.assertEqual([row["币种"] for row in rows], ["USD", "RMB"])
+            self.assertEqual(rows[0]["客户"], "' =1+1")
+            self.assertEqual(rows[0]["订单内容"], "型号, 说明\n第二行")
+            self.assertEqual(rows[0]["未税金额"], "-10.5")
+
     def test_failed_database_switch_restores_previous_backend_paths_and_revision(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

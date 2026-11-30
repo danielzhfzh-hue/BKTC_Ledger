@@ -148,9 +148,12 @@ assert.equal(rows[1]["金额待确认项数"], 0);
         functions = source[source.index("  async function refreshErpWorkspace()"):source.index("  function progress(")]
         script = r'''
 const assert = require("node:assert/strict");
-const state = {data: {value: "first"}, rules: {}, tab: "工作台"};
+const state = {data: {value: "first"}, rules: {}, tab: "工作台", storePath: "ledger.db"};
 let workspaceRequest = 0, workspaceDirty = true, workspaceTimer = null, erpWorkspace = null;
+const workspaceStore = "ledger.db";
+let searchRecords, orderEvents, nextActions;
 const window = {}, document = {body: {}}, $ = () => null;
+const buildSearchRecords = () => [], buildOrderEvents = () => new Map(), renderLocation = () => {};
 const clearTimeout = () => {}, setTimeout = () => 1, toast = () => {};
 let renders = 0;
 const renderDashboard = () => {renders++;}, renderOrderCenter = () => {}, renderFinance = () => {};

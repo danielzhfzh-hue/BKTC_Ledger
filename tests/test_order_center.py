@@ -54,7 +54,8 @@ function $(id) {
   if (id === "erpQuickNew") return null;
   if (!nodes.has(id)) {
     const classes = new Set(["hidden"]);
-    nodes.set(id, {value:"", innerHTML:"", textContent:"", disabled:false,
+    nodes.set(id, {value:"", innerHTML:"", textContent:"", disabled:false, dataset:{}, scrollTop:0,
+      setAttribute(){}, querySelector(){return $(id + "-child");}, querySelectorAll(){return [];}, focus(){},
       listeners:{}, classList:{add(c){classes.add(c);}, remove(c){classes.delete(c);},
         toggle(c, force){if (force ?? !classes.has(c)) classes.add(c); else classes.delete(c);},
         contains(c){return classes.has(c);}},
@@ -63,7 +64,7 @@ function $(id) {
   return nodes.get(id);
 }
 let inputs = [], termRows = [], errors = [], focused, deleted, editCall, notice;
-const document = {getElementById:$, addEventListener(){}, querySelector(){return null;},
+const document = {getElementById:$, addEventListener(){}, querySelector(selector){return selector === "main" ? $("main") : null;},
   querySelectorAll(selector) {
     if (selector.startsWith("#entryBody [data-contract-field]")) return inputs;
     if (selector === "#entryTermRows tr") return termRows;
@@ -100,9 +101,10 @@ function fillTerms(rows) {
                       "readEntryTerms", "commitPaymentTermsEntry", "tryCascadeDelete")
 
     def erp_harness(self):
-        # Expose the IIFE's private selection only to the test VM; production source is unchanged.
+        # Expose the IIFE's private navigation to the test VM.
         source = self.erp.replace("\n})();", """
   window.testCenter = {renderOrderCenter, selectedOrder, editSelectedOrder, deleteSelectedOrder,
+    openOrder, returnToOrigin, stepOrder,
     setWorkspace(value) { erpWorkspace = value; workspaceDirty = false; },
     getJob() { return selectedJob; }};
 })();""")
@@ -111,6 +113,7 @@ const ENTRY_ACTION_LABELS = {"合同订单":"＋ 新建订单", "付款条件":"
 const closeColFilter = () => {}, updateMoveInButton = () => {};
 window.switchTab = switchTab;
 const openNewOrder = () => {};
+const isBlankTransaction = () => false;
 const openEntryModalOriginal = openEntryModal;
 openEntryModal = (...args) => {editCall = args;};
 const tryCascadeDeleteOriginal = tryCascadeDelete;
@@ -121,9 +124,10 @@ const other = {"记录ID":"contract-2", "JOB No":"26DS002", "客户":"另一个�
 state.data["合同订单"].push(other);
 center.setWorkspace({orders:state.data["合同订单"].map(row => ({
   job:row["JOB No"], customer:row["客户"], content:"", stage:"受注", device_count:1,
-  total_untaxed:100, currency:"RMB", stage_index:0
+  total_untaxed:100, currency:"RMB", stage_index:0, shipped_count:0, accepted_count:0,
+  invoice_pct:0, paid_pct:0, risk_label:"-", risk_level:"low"
 }))});
-center.renderOrderCenter();
+window.switchTab("订单中心");
 '''
 
     def test_single_create_entry_and_no_legacy_order_or_terms_navigation(self):
@@ -138,6 +142,7 @@ center.renderOrderCenter();
         self.run_js(self.erp_harness() + r'''
 assert.equal(typeof $("erpOrderEdit").listeners.click, "function");
 assert.equal(typeof $("erpOrderDelete").listeners.click, "function");
+center.openOrder("26BS001");
 window.switchTab("付款条件");
 assert.equal(state.tab, "订单中心");
 assert.ok($("erpOrderDetail").innerHTML.includes('data-order-edit="付款条件"'));
@@ -180,21 +185,25 @@ assert.equal($("erpOrderBulkHead").classList.contains("hidden"), true);
 assert.equal($("btnAddRecord").textContent, "＋ 录入/修改设备");
 ''')
 
-    def test_actions_follow_highlight_after_filtering_and_disable_without_matches(self):
+    def test_archive_actions_follow_open_order_and_return_preserves_filters(self):
         self.run_js(self.erp_harness() + r'''
-$("erpOrderList").listeners.click({target:{closest:() => ({dataset:{job:"26DS002"}})}});
+center.openOrder("26DS002", "总览", ["26DS002", "26BS001"]);
 $("erpOrderEdit").listeners.click();
 assert.deepEqual(editCall, ["合同订单", {job:"26DS002", returnToOrder:true}]);
 $("erpOrderDelete").listeners.click();
 assert.deepEqual(deleted, [1]);
-$("erpOrderSearch").value = "原客户";
-center.renderOrderCenter();
+center.stepOrder(1);
 assert.equal(center.getJob(), "26BS001");
 center.deleteSelectedOrder();
-assert.deepEqual(deleted, [0], "hidden previous order must not be deleted");
+assert.deepEqual(deleted, [0], "only the order shown in the archive may be deleted");
+$("erpOrderSearch").value = "原客户";
+center.returnToOrigin();
+assert.equal($("erpOrderSearch").value, "原客户");
+assert.equal(center.getJob(), "");
+assert.equal($("erpOrderListPage").classList.contains("hidden"), false);
 $("erpOrderSearch").value = "does-not-exist";
 center.renderOrderCenter();
-assert.equal(center.getJob(), "");
+assert.ok($("erpOrderRows").innerHTML.includes("没有匹配订单"));
 assert.equal($("erpOrderEdit").disabled, true);
 assert.equal($("erpOrderDelete").disabled, true);
 editCall = deleted = undefined;
@@ -204,7 +213,7 @@ assert.equal(editCall, undefined); assert.equal(deleted, undefined);
 
     def test_payment_edit_uses_highlight_and_locks_job_instead_of_stale_grid_filter(self):
         self.run_js(self.erp_harness() + r'''
-$("erpOrderList").listeners.click({target:{closest:() => ({dataset:{job:"26DS002"}})}});
+center.openOrder("26DS002", "总览", ["26DS002", "26BS001"]);
 $("erpOrderDetail").listeners.click({target:{closest(selector) {
   return selector === "[data-order-edit]" ? {dataset:{orderEdit:"付款条件"}} : null;
 }}});

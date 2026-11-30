@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """上海康肯销售订单管理系统（pywebview 桌面壳，macOS / Windows 通用）。"""
 import argparse
+import csv
 import errno
 import getpass
 import json
@@ -783,6 +784,39 @@ class Api:
         path = os.path.join(dl, f"{safe}_导出_{time.strftime('%Y%m%d_%H%M%S')}.xlsx")
         core.export_filtered(path, table, rows, fields)
         return {"ok": True, "path": path, "rows": len(rows), "fields": len(fields)}
+
+    def export_order_csv(self, rows):
+        """Export the visible order-list rows in their displayed order."""
+        if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
+            raise RuntimeError("无可导出的行")
+        fields = (
+            ("JOB", "job"), ("客户", "customer"), ("订单内容", "content"), ("币种", "currency"),
+            ("未税金额", "total_untaxed"), ("阶段", "stage"), ("发货台数", "shipped_count"),
+            ("总台数", "device_count"), ("验收台数", "accepted_count"),
+            ("开票进度%", "invoice_pct"), ("回款进度%", "paid_pct"), ("风险", "risk_label"), ("下一步", "next_action"),
+        )
+        numeric_keys = {"total_untaxed", "shipped_count", "device_count", "accepted_count", "invoice_pct", "paid_pct"}
+
+        def cell(key, value):
+            if key in numeric_keys:
+                return value if type(value) in (int, float) else ""
+            text = "" if value is None else str(value)
+            if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")):
+                return "'" + text
+            return text
+
+        downloads = Path.home() / "Downloads"
+        downloads.mkdir(parents=True, exist_ok=True)
+        prefix = f"订单中心_{time.strftime('%Y%m%d_%H%M%S')}_"
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8-sig", newline="", prefix=prefix, suffix=".csv",
+            dir=downloads, delete=False,
+        ) as output:
+            writer = csv.writer(output)
+            writer.writerow([title for title, _ in fields])
+            for row in rows:
+                writer.writerow([cell(key, row.get(key)) for _, key in fields])
+        return {"path": output.name, "rows": len(rows)}
 
     def get_move_in_request_defaults(self, shipment_id):
         """Read a shipment and its linked order/devices from the current SQLite DB."""

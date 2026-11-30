@@ -5,11 +5,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ErpV2UiTests(unittest.TestCase):
-    def test_dashboard_does_not_silently_drop_orders_after_first_forty(self):
+    def test_order_list_does_not_truncate_matching_rows(self):
         source = (ROOT / "ui" / "erp_v2.js").read_text(encoding="utf-8")
-        recent = source[source.index("  function renderRecent()"):source.index("  function renderWorkList()")]
+        recent = source[source.index("  function renderOrderList()"):source.index("  function renderWorkList()")]
         self.assertNotIn(".slice(", recent)
-        self.assertIn('$("erpRecentCount").textContent', recent)
+        self.assertIn('$("erpOrderCount").textContent', recent)
 
     def test_cross_table_query_accepts_custom_values_and_shows_all_rows(self):
         source = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
@@ -86,7 +86,7 @@ class ErpV2UiTests(unittest.TestCase):
         source = (ROOT / "ui" / "erp_v2.js").read_text(encoding="utf-8")
         for marker in (
             'call("get_erp_workspace", snapshot.data, snapshot.rules)',
-            'const DETAIL_TABS = ["总览", "设备", "发货", "开票", "回款", "付款条件", "审计"]',
+            'const DETAIL_TABS = ["总览", "设备", "发货", "开票", "回款", "应收", "付款条件", "审计"]',
             'function renderFinance()',
             'function renderMasterData()',
             'data-work-postpone=',

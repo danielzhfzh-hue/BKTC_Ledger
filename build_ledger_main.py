@@ -703,12 +703,26 @@ def write_job_sheet(ws, job, ctr, devs, tms, ships, shp_key, invs, pays, rules=N
     return rows, cols, blocks, info
 
 
+AR_OVERRIDES = "应收逾期调整"
+AR_OVERRIDE_STATUS = "⑤手动不逾期"
+
+
 def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices, rules=None, *, as_of=None):
     """计算未回收行（含应收常量、静态原因与预警豁免标记）。"""
     rules = {**DEFAULT_RULES, **(rules or {})}
     tol = rules['金额容差']
     days = rules['临近天数']
     today = datetime.strptime(str(as_of)[:10], "%Y-%m-%d") if as_of is not None else datetime.now()
+    overrides = {}
+    entries = rules.get(AR_OVERRIDES)
+    if isinstance(entries, list):
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            reason, cents = entry.get("reason"), entry.get("cents")
+            if isinstance(reason, str) and reason.strip() and type(cents) is int and cents > 0:
+                key = tuple(s(entry.get(field)) for field in ("job", "batch", "kind", "due"))
+                overrides[key] = (cents, reason.strip()[:120])
     rows = []
     jobs = sorted({s(c['JOB No']) for c in contracts})
     terms_by, ships_by, inv_by, pay_by, dev_by = {}, {}, {}, {}, {}
@@ -931,6 +945,16 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                 warn = '②临近'
             else:
                 warn = '③未到期'
+            override_reason = ""
+            override_cents = 0
+            if warn == '①已逾期':
+                key = (job, batch or '（无批次）', t, fmt_date(due))
+                override = overrides.get(key)
+                if override and round(unpaid * 100) <= override[0]:
+                    warn = AR_OVERRIDE_STATUS
+                    override_cents, override_reason = override
+                    reasons = [reason for reason in reasons if reason != '逾期']
+                    reasons.append("手动不逾期：" + override_reason)
             rows.append({'客户': cust[job], 'JOB No': job, '批次': batch or '（无批次）',
                          '款类': t, '预警等级': warn,
                          '开票日期': fmt_date(inv_date) if inv_date else '',
@@ -938,7 +962,7 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                          '未回收金额': round(unpaid, 2),
                          '未回收原因': '；'.join(reasons),
                          'recv': a['应收'], 'unacc': 1 if '未验收' in reasons else 0,
-                         'warn_exempt': 1 if pend else 0,
+                         'warn_exempt': 1 if pend else 0, 'override_cents': override_cents,
                          'static': False, 'raw_batch': batch,
                          'inv_dt': inv_date, 'due_dt': due,
                          '_warranty_end': warranty_end if uses_warranty else None,
@@ -1006,7 +1030,12 @@ def build_unpaid_sheet(wb, contracts, terms, shipments, invoices, payments, devi
                       f'IF($G{r}="","④待确认",'
                       f'IF($G{r}<TODAY(),"①已逾期",'
                       f'IF($G{r}<=TODAY()+{days},"②临近","③未到期"))))))')
-            reason_f = f'=IF($H{r}<={tol:g},"","{row["未回收原因"]}")'
+            if row.get("override_cents"):
+                cap = row["override_cents"] / 100
+                warn_f = (f'=IF(AND($H{r}>{tol:g},$H{r}<={cap:.2f},$G{r}<TODAY()),'
+                          f'"{AR_OVERRIDE_STATUS}",{warn_f[1:]})')
+            reason_text = row["未回收原因"].replace('"', '""')
+            reason_f = f'=IF($H{r}<={tol:g},"","{reason_text}")'
             vals = [row['客户'], f'=HYPERLINK("#\'{job}\'!A1","{job}")',
                     row['批次'], row['款类'], warn_f, row['inv_dt'],
                     row['due_dt'], amt_f, reason_f]

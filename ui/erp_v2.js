@@ -354,7 +354,7 @@
     if (selectedDetailTab === "应收") {
       const rows = (erpWorkspace.finance?.rows || []).filter((row) => row.job === job).map((row) =>
         '<tr><td>' + esc(row["款类"] || "—") + '</td><td>' + esc(row["批次"] || "—") + '</td><td>' +
-        esc(row.days == null ? "待确认" : (row.due_date || "—")) + '</td><td>' + esc(money(row.amount, row.currency)) +
+        esc(row.overdue_adjusted ? row.due_date + " · 手动不逾期" : (row.days == null ? "待确认" : (row.due_date || "—"))) + '</td><td>' + esc(money(row.amount, row.currency)) +
         '</td><td>' + esc(row["未回收原因"] || "—") + '</td></tr>').join("");
       return '<div class="erp-detail-section"><div class="erp-card-head"><h3>应收明细</h3><button data-erp-open="回款记录">打开回款记录</button></div>' +
         (rows ? '<div class="erp-detail-table-wrap"><table class="erp-detail-table"><thead><tr><th>款类</th><th>发货批次</th><th>到期日</th>' +
@@ -664,7 +664,8 @@
         '<button class="erp-text-button erp-job" data-job="' + esc(row.job) + '">' + esc(row.job) + '</button><span>' + esc(row.customer) + '</span><span>' + esc(row["款类"] || "—") +
         '</span><span>' + esc(row["批次"] || "—") + '</span><span class="amount">' + money(row.amount, row.currency) +
         '</span><span class="' + (overdue ? "overdue" : "") + '">' + esc(row.due_date || "待确认") +
-        (row.days === null ? "" : " · " + (row.days < 0 ? "逾期" + Math.abs(row.days) + "天" : row.days + "天")) +
+        (row.overdue_adjusted ? ' · <span title="' + esc(row["未回收原因"]) + '">手动不逾期</span>' :
+          row.days === null ? "" : " · " + (row.days < 0 ? "逾期" + Math.abs(row.days) + "天" : row.days + "天")) +
         '</span></div>';
     }).join("") : '<div class="erp-empty-state" style="min-height:160px"><b>当前筛选没有应收明细</b></div>';
   }

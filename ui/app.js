@@ -115,12 +115,100 @@ function setDateInputValue(input, raw) {
 }
 
 let activeDatePicker = null;
-document.addEventListener("pointerdown", (event) => {
-  if (!activeDatePicker || activeDatePicker.contains(event.target)) return;
-  const native = activeDatePicker.querySelector(".date-picker-native");
+
+function closeDatePicker(restoreFocus = false) {
+  if (!activeDatePicker) return;
+  const { popup, trigger } = activeDatePicker;
   activeDatePicker = null;
-  native?.blur();
+  popup.remove();
+  trigger.setAttribute("aria-expanded", "false");
+  if (restoreFocus && trigger.isConnected) trigger.focus({ preventScroll: true });
+}
+
+document.addEventListener("pointerdown", (event) => {
+  if (activeDatePicker && !activeDatePicker.popup.contains(event.target) &&
+      !activeDatePicker.trigger.contains(event.target)) closeDatePicker();
 }, true);
+document.addEventListener("keydown", (event) => {
+  if (activeDatePicker && event.key === "Escape") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeDatePicker(true);
+  }
+}, true);
+document.addEventListener("scroll", (event) => {
+  if (activeDatePicker && !activeDatePicker.popup.contains(event.target)) closeDatePicker();
+}, true);
+window.addEventListener("resize", () => closeDatePicker());
+
+function openDatePicker(native, trigger) {
+  if (native.disabled || native.readOnly) return;
+  const wasOpen = activeDatePicker?.trigger === trigger;
+  closeDatePicker();
+  if (wasOpen) return;
+
+  const selected = native.value;
+  const now = new Date();
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((part, i) => String(part).padStart(i ? 2 : 4, "0")).join("-");
+  const [year, month] = (selected || today).split("-").map(Number);
+  const popup = document.createElement("div");
+  popup.className = "date-calendar";
+  popup.setAttribute("role", "dialog");
+  popup.setAttribute("aria-label", "选择日期");
+  activeDatePicker = { popup, trigger };
+  trigger.setAttribute("aria-expanded", "true");
+  document.body.append(popup);
+
+  function draw(currentYear, currentMonth, focusMove = 0) {
+    const first = new Date(0);
+    first.setFullYear(currentYear, currentMonth - 1, 1);
+    const end = new Date(first);
+    end.setMonth(end.getMonth() + 1, 0);
+    const prefix = String(currentYear).padStart(4, "0") + "-" + String(currentMonth).padStart(2, "0") + "-";
+    const weekdays = [..."一二三四五六日"].map((day) => "<span>" + day + "</span>").join("");
+    let days = "<span></span>".repeat((first.getDay() + 6) % 7);
+    for (let day = 1; day <= end.getDate(); day++) {
+      const value = prefix + String(day).padStart(2, "0");
+      days += `<button type="button" data-date="${value}" aria-pressed="${value === selected}" ${value === today ? 'aria-current="date"' : ""}>${day}</button>`;
+    }
+    popup.innerHTML = `<div class="date-calendar-head">
+      <button type="button" data-month="-1" aria-label="上个月" ${currentYear === 1 && currentMonth === 1 ? "disabled" : ""}>‹</button>
+      <b aria-live="polite">${currentYear} 年 ${currentMonth} 月</b>
+      <button type="button" data-month="1" aria-label="下个月" ${currentYear === 9999 && currentMonth === 12 ? "disabled" : ""}>›</button>
+    </div><div class="date-calendar-days">${weekdays}${days}</div>
+    <button type="button" class="date-calendar-today" data-date="${today}">今天</button>`;
+    const rect = trigger.getBoundingClientRect();
+    popup.style.left = Math.max(8, Math.min(rect.right - popup.offsetWidth, innerWidth - popup.offsetWidth - 8)) + "px";
+    const below = rect.bottom + 6;
+    const above = rect.top - popup.offsetHeight - 6;
+    const preferredTop = below + popup.offsetHeight <= innerHeight ? below : above;
+    popup.style.top = Math.max(8, Math.min(preferredTop, innerHeight - popup.offsetHeight - 8)) + "px";
+    const focus = focusMove ? popup.querySelector(`[data-month="${focusMove}"]:not(:disabled)`) :
+      popup.querySelector('[aria-pressed="true"], [aria-current="date"]');
+    (focus || popup.querySelector(".date-calendar-days button"))?.focus({ preventScroll: true });
+    popup.onclick = (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (!native.isConnected || !trigger.isConnected) return closeDatePicker();
+      if (button.dataset.date) {
+        const changed = native.value !== button.dataset.date;
+        native.value = button.dataset.date;
+        closeDatePicker(true);
+        if (changed) {
+          native.dispatchEvent(new Event("input", { bubbles: true }));
+          native.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      } else if (button.dataset.month) {
+        const move = Number(button.dataset.month);
+        const next = new Date(first);
+        next.setMonth(next.getMonth() + move);
+        draw(next.getFullYear(), next.getMonth() + 1, move);
+      }
+    };
+  }
+  draw(year, month);
+}
 
 function enhanceDateInput(native) {
   if (!(native instanceof HTMLInputElement) || native.type !== "date" || native.dataset.dateEnhanced) return;
@@ -183,22 +271,9 @@ function enhanceDateInput(native) {
   };
   native.addEventListener("input", syncProxy);
   native.addEventListener("change", syncProxy);
-  const releasePicker = () => {
-    if (activeDatePicker === wrapper) activeDatePicker = null;
-  };
-  native.addEventListener("input", releasePicker);
-  native.addEventListener("change", releasePicker);
-  native.addEventListener("cancel", releasePicker);
-  picker.addEventListener("click", () => {
-    activeDatePicker = wrapper;
-    try {
-      if (typeof native.showPicker === "function") native.showPicker();
-      else { native.focus(); native.click(); }
-    } catch (_) {
-      native.focus();
-      native.click();
-    }
-  });
+  picker.setAttribute("aria-haspopup", "dialog");
+  picker.setAttribute("aria-expanded", "false");
+  picker.addEventListener("click", () => openDatePicker(native, picker));
 }
 
 function enhanceDateInputs(root = document) {
@@ -547,6 +622,7 @@ function renderRules() {
 
 function rulesFromForm() {
   return {
+    ...state.rules,
     "临近天数": Math.max(1, Math.round(Number($("rulesDays").value) || 30)),
     "金额容差": Math.max(0, Number($("rulesTol").value) || 0),
     "未验收待确认": $("rulesUnacc").checked,
@@ -564,7 +640,7 @@ for (const id of ["rulesDays", "rulesTol", "rulesUnacc", "rulesInvBad"]) {
 }
 
 $("btnRulesDefault").addEventListener("click", () => {
-  state.rules = { "临近天数": 30, "金额容差": 0.01, "未验收待确认": true, "发票异常待确认": true };
+  state.rules = { ...state.rules, "临近天数": 30, "金额容差": 0.01, "未验收待确认": true, "发票异常待确认": true };
   renderRules();
   state.dirty = true;
   markAuditAction("warning_rule_reset");
@@ -1288,7 +1364,8 @@ $("gridBody").addEventListener("click", (e) => {
 $("gridBody").addEventListener("focusout", (e) => {
   const inp = e.target;
   const wrapper = inp.closest(".date-entry");
-  if (wrapper && wrapper.contains(e.relatedTarget)) return;
+  if (wrapper && (wrapper.contains(e.relatedTarget) ||
+      (activeDatePicker && wrapper.contains(activeDatePicker.trigger) && activeDatePicker.popup.contains(e.relatedTarget)))) return;
   const native = inp.type === "date" ? inp : wrapper?.querySelector("input[type=\"date\"]");
   if (native && native.value === "") {
     const td = native.closest("td.date-cell");
@@ -3401,6 +3478,88 @@ function paymentKindsForJob(job) {
   return kinds.length ? kinds : ["预付款", "发货款", "到货款", "验收款", "质保款"];
 }
 
+const arOverrideRule = "应收逾期调整";
+const arAdjustedStatus = "⑤手动不逾期";
+
+function receivableKey(row) {
+  return { job: row["JOB No"], batch: row["批次"], kind: row["款类"], due: row["预定回收日期"] };
+}
+
+function receivableOverrides() {
+  const entries = state.rules[arOverrideRule];
+  return Array.isArray(entries) ? entries.filter((entry) => entry && typeof entry === "object") : [];
+}
+
+function sameReceivable(left, right) {
+  return ["job", "batch", "kind", "due"].every((field) => left[field] === right[field]);
+}
+
+async function loadEntryReceivables(entry, job) {
+  const select = $("entryOverdueRow");
+  if (!select || !job) return;
+  const adjustments = $("entryOverdueAdjustment");
+  adjustments.disabled = true;
+  entry.overdueRows = [];
+  try {
+    const rows = await call("get_unpaid_rows", state.data, state.rules);
+    if (state._entry !== entry || $("entryOverdueRow") !== select) return;
+    entry.overdueRows = rows.filter((row) => row["JOB No"] === job &&
+      ["①已逾期", arAdjustedStatus].includes(row["预警等级"]) && row["未回收金额"] > 0);
+    select.replaceChildren(new Option(entry.overdueRows.length ? "请选择应收…" : "该 JOB 暂无可调整的应收", ""));
+    const currency = state.data["合同订单"].find((row) => row["JOB No"] === job)?.["币种"] || "RMB";
+    entry.overdueRows.forEach((row, i) => {
+      const label = [row["批次"], row["款类"], row["预定回收日期"],
+        currency + " " + Number(row["未回收金额"]).toFixed(2), row["预警等级"].slice(1)].join(" · ");
+      select.add(new Option(label, String(i)));
+    });
+    adjustments.disabled = !entry.overdueRows.length;
+  } catch (error) {
+    if (state._entry === entry && $("entryOverdueRow") === select) {
+      select.replaceChildren(new Option("无法读取应收", ""));
+      toast(String(error), "error");
+    }
+  }
+}
+
+function selectEntryReceivable() {
+  const index = $("entryOverdueRow").value;
+  const row = index === "" ? null : state._entry?.overdueRows?.[Number(index)];
+  const adjusted = row?.["预警等级"] === arAdjustedStatus;
+  const reason = $("entryOverdueReason");
+  const override = row && receivableOverrides().find((item) => sameReceivable(item, receivableKey(row)));
+  reason.value = override?.reason || "";
+  reason.disabled = !row || adjusted;
+  const button = $("entryOverdueApply");
+  button.disabled = !row;
+  button.textContent = adjusted ? "恢复自动判定" : "标记为不逾期";
+}
+
+async function applyEntryReceivableAdjustment() {
+  const entry = state._entry;
+  const index = $("entryOverdueRow").value;
+  const row = index === "" ? null : entry?.overdueRows?.[Number(index)];
+  if (!row) return;
+  const key = receivableKey(row);
+  const adjusted = row["预警等级"] === arAdjustedStatus;
+  const reason = $("entryOverdueReason").value.trim();
+  if (!adjusted && !reason) {
+    $("entryOverdueReason").focus();
+    return showEntryErrors(["请填写手动标记不逾期的理由"]);
+  }
+  const overrides = receivableOverrides().filter((item) => !sameReceivable(item, key));
+  if (!adjusted) overrides.push({ ...key, cents: Math.round(row["未回收金额"] * 100), reason });
+  state.rules = { ...state.rules, [arOverrideRule]: overrides };
+  state.dirty = true;
+  markAuditAction(adjusted ? "restore_receivable_overdue" : "adjust_receivable_overdue");
+  renderCounts();
+  $("entryErrors").classList.add("hidden");
+  $("entryOverdueApply").disabled = true;
+  $("entryOverdueReason").value = "";
+  $("entryOverdueReason").disabled = true;
+  toast(adjusted ? "已恢复自动判定，请保存数据库" : "已标记为不逾期，请保存数据库", "ok");
+  await loadEntryReceivables(entry, entry.job);
+}
+
 function renderTransactionEntry(table, job) {
   const draft = state._entry.draft;
   draft["JOB No"] = job;
@@ -3429,7 +3588,15 @@ function renderTransactionEntry(table, job) {
       <button type="button" data-entry-coverage="serial" ${job ? "" : "disabled"}>按制造番号逐台选择</button>
     </div>
     <p class="entry-help">批次和设备列表均严格限定为当前 JOB；逐台选择制造番号后会自动回写对应批次，覆盖台数自动计算。</p>
-  </div>`;
+  </div>${!isInvoice && job ? `<div class="entry-section">
+    <h4>应收逾期调整</h4>
+    <fieldset id="entryOverdueAdjustment" class="entry-overdue-adjustment" disabled>
+      <label>应收<select id="entryOverdueRow"><option value="">正在读取应收…</option></select></label>
+      <label>调整理由<input id="entryOverdueReason" type="text" maxlength="120" placeholder="例如：手动调整误差" disabled></label>
+      <button type="button" id="entryOverdueApply" disabled>标记为不逾期</button>
+    </fieldset>
+    <p class="entry-help">此操作保留应收余额，无需录入回款。调整后请到「设置 → 数据操作」保存数据库。</p>
+  </div>` : ""}`;
 }
 
 function renderEntryBody() {
@@ -3447,6 +3614,7 @@ function renderEntryBody() {
   $("entryErrors").innerHTML = "";
   if (entry.table === "付款条件" && job) updateEntryTermSummary();
   if (["开票记录", "回款记录"].includes(entry.table)) updateEntryCoveragePreview();
+  if (entry.table === "回款记录") loadEntryReceivables(entry, job);
 }
 
 function openEntryModal(table, context = {}) {
@@ -3480,6 +3648,7 @@ function openEntryModal(table, context = {}) {
 }
 
 function closeEntryModal() {
+  closeDatePicker();
   $("entryModal").classList.add("hidden");
   state._entry = null;
 }
@@ -3726,6 +3895,7 @@ function commitEntryModal() {
 $("entryBody").addEventListener("change", (event) => {
   const entry = state._entry;
   if (!entry) return;
+  if (event.target.id === "entryOverdueRow") return selectEntryReceivable();
   if (event.target.id === "entryJob") {
     entry.job = event.target.value;
     entry.deviceTargetId = "";
@@ -3752,6 +3922,7 @@ $("entryBody").addEventListener("input", (event) => {
 });
 
 $("entryBody").addEventListener("click", (event) => {
+  if (event.target.closest("#entryOverdueApply")) return applyEntryReceivableAdjustment();
   const action = event.target.closest("[data-entry-act]")?.dataset.entryAct;
   if (action === "add-term") {
     if (!$("entryTermRows")) return showEntryErrors(["请先选择 JOB No"]);

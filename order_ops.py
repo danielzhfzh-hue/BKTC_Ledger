@@ -15,6 +15,7 @@ from collections import defaultdict
 from datetime import date
 from typing import Any
 
+from build_ledger_main import AR_OVERRIDE_STATUS
 import core
 
 
@@ -220,7 +221,7 @@ def build_order_snapshots(data: dict[str, list[dict[str, Any]]], rules=None,
 
         overdue_rows, due_soon_rows = [], []
         for row in unpaid_by_job.get(job, []):
-            if "待确认" in _text(row.get("预警等级")):
+            if "待确认" in _text(row.get("预警等级")) or row.get("预警等级") == AR_OVERRIDE_STATUS:
                 continue
             due = _date(row.get("预定回收日期"))
             if not due:
@@ -290,6 +291,7 @@ def build_finance(data: dict[str, list[dict[str, Any]]], rules=None,
     for raw in unpaid_rows:
         job = _text(raw.get("JOB No"))
         due = _date(raw.get("预定回收日期"))
+        adjusted = raw.get("预警等级") == AR_OVERRIDE_STATUS
         pending = due is None or "待确认" in _text(raw.get("预警等级"))
         row = {
             **raw, "job": job,
@@ -297,9 +299,14 @@ def build_finance(data: dict[str, list[dict[str, Any]]], rules=None,
             "currency": currency_by_job.get(job, "RMB"),
             "amount": None if raw.get("未回收金额") is None else round(_num(raw.get("未回收金额")), 2),
             "due_date": due.isoformat() if due else "",
-            "days": (due - current).days if not pending else None,
+            "days": (due - current).days if not pending and not adjusted else None,
+            "overdue_adjusted": adjusted,
         }
         rows.append(row)
+        if adjusted:
+            aging["手动不逾期"].append(row)
+            forecast["手动不逾期"].append(row)
+            continue
         if pending:
             aging["待确认"].append(row); forecast["待确认"].append(row); continue
         days = (due - current).days
@@ -318,8 +325,8 @@ def build_finance(data: dict[str, list[dict[str, Any]]], rules=None,
 
     return {
         "rows": rows,
-        "aging": bucket_payload(aging, ("未到期", "逾期0-30天", "逾期31-60天", "逾期61-90天", "逾期90天以上", "待确认")),
-        "forecast": bucket_payload(forecast, ("已逾期", "0-7天", "8-30天", "31-60天", "61-90天", "90天以上", "待确认")),
+        "aging": bucket_payload(aging, ("未到期", "逾期0-30天", "逾期31-60天", "逾期61-90天", "逾期90天以上", "手动不逾期", "待确认")),
+        "forecast": bucket_payload(forecast, ("已逾期", "0-7天", "8-30天", "31-60天", "61-90天", "90天以上", "手动不逾期", "待确认")),
         "open_amounts": _group_amount(rows),
         "overdue_amounts": _group_amount(forecast.get("已逾期", [])),
     }
@@ -351,6 +358,8 @@ def build_actions(data: dict[str, list[dict[str, Any]]], rules=None,
         })
 
     for row in finance["rows"]:
+        if row["overdue_adjusted"]:
+            continue
         days, job = row["days"], row["job"]
         source = _text(row.get("批次")) + ":" + _text(row.get("款类"))
         if days is None:

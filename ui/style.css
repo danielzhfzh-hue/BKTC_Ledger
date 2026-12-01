@@ -282,6 +282,33 @@ td.cb input { width: auto; min-width: 0; }
   width: 28px !important; min-width: 28px !important; height: 25px !important; min-height: 25px !important;
   padding: 0 !important; border: 0 !important; opacity: 0; pointer-events: none;
 }
+.date-calendar {
+  position: fixed; z-index: 450; width: min(264px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px); overflow: auto; padding: 10px;
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+.date-calendar-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.date-calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.date-calendar-days span { color: var(--muted); }
+.date-calendar-days button, .date-calendar-head button {
+  min-height: 29px; padding: 0 3px; border-color: transparent; font-weight: 500;
+}
+.date-calendar-days [aria-current="date"] { border-color: var(--brand); }
+.date-calendar-days [aria-pressed="true"] { color: white; background: var(--brand); }
+.date-calendar-today { margin-top: 6px; }
+.entry-overdue-adjustment {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0;
+}
+.entry-overdue-adjustment label { display: grid; gap: 4px; min-width: 0; }
+.entry-overdue-adjustment :is(input, select) {
+  width: 100%; min-width: 0; min-height: 32px; padding: 4px 8px;
+  border: 1px solid var(--line-strong); border-radius: 5px; background: var(--panel); font: inherit;
+}
+@media (max-width: 620px) {
+  .entry-overdue-adjustment { grid-template-columns: minmax(0, 1fr); }
+}
 td .date-entry { min-height: 30px; }
 td .date-entry-text {
   min-height: 30px; padding: 5px 33px 5px 7px; background: transparent; border: 0; border-radius: 0;

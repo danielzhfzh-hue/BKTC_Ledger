@@ -49,11 +49,11 @@ class MoveInRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "没有关联设备"):
             move_in_request.shipment_defaults(data, shipment_id="ship-1")
 
-    def test_workbook_uses_one_row_per_device_and_preserves_form_details(self):
+    def test_workbook_matches_original_ke403_sections_and_equipment_rows(self):
         form = move_in_request.shipment_defaults(
-            sample_data(6), shipment_id="ship-1", issue_date="2026-08-30"
+            sample_data(2), shipment_id="ship-1", issue_date="2026-08-30"
         )
-        form.update(move_in_date="2026-08-31", move_in_time="13:00", contact="测试联系人",
+        form.update(move_in_date="2026-08-31", move_in_time="13:00～14:00", contact="测试联系人",
                     vehicle_type="ユニック車", vehicle_tonnage="4")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "搬入依頼書.xlsx"
@@ -61,30 +61,59 @@ class MoveInRequestTests(unittest.TestCase):
             workbook = load_workbook(path)
             sheet = workbook["搬入依頼書"]
             self.assertEqual(workbook.sheetnames, ["搬入依頼書"])
-            self.assertEqual(sheet.print_area, "'搬入依頼書'!$A$1:$P$35")
+            self.assertEqual(sheet.print_area, "'搬入依頼書'!$A$1:$Q$33")
             self.assertEqual(sheet.page_setup.orientation, "portrait")
             self.assertFalse(sheet.sheet_properties.pageSetUpPr.fitToPage)
             self.assertEqual(sheet["A1"].value.date().isoformat(), "2026-08-30")
-            self.assertEqual(sheet["N11"].value, 6)
-            self.assertEqual(sheet["A12"].value, "No.")
-            self.assertEqual(sheet["N12"].value, "PO No.")
-            for number, device in enumerate(form["devices"], 1):
-                row = 12 + number
+            self.assertEqual(sheet["P6"].value, "所属長")
+            self.assertEqual(sheet["Q6"].value, "発行者")
+            self.assertEqual(sheet["B11"].value, "項　　　目")
+            self.assertEqual(sheet["C11"].value, "内　　　容")
+            self.assertEqual(sheet["C12"].value, "機　　　番")
+            self.assertEqual(sheet["L12"].value, "制      番")
+            self.assertEqual(sheet["A13"].value, 2)
+            for row, device in enumerate(form["devices"], 13):
                 self.assertEqual(
-                    [sheet[f"{col}{row}"].value for col in "ABCJN"],
-                    [number, device["model"], device["machine_no"], device["serial_no"], device["po_no"]],
+                    [sheet[f"{col}{row}"].value for col in "BCL"],
+                    [device["model"], device["machine_no"], device["serial_no"]],
                 )
-            self.assertEqual(sheet["C19"].value, "☑ 有り")
-            self.assertEqual(sheet["C22"].value, "测试联系人")
-            self.assertEqual(sheet["C23"].value.date().isoformat(), "2026-08-31")
-            self.assertEqual(sheet["J23"].value, "13:00")
-            self.assertEqual(sheet["I24"].value, "t")
-            self.assertEqual(sheet["I25"].value, "4 t")
-            self.assertEqual(sheet["B28"].value, "特記事項")
+            self.assertEqual(sheet["C15"].value, "☑ 有り")
+            self.assertEqual(sheet["C19"].value, "测试联系人")
+            self.assertEqual(sheet["C20"].value.date().isoformat(), "2026-08-31")
+            self.assertEqual(sheet["K20"].value, "13:00～14:00")
+            self.assertEqual(sheet["C21"].value, "AM　・　PM")
+            self.assertEqual(sheet["H21"].value, "：")
+            self.assertIn("A20:A21", sheet.merged_cells)
+            self.assertIn("C21:F21", sheet.merged_cells)
+            self.assertEqual(sheet["H23"].value, "4")
+            self.assertEqual(sheet["J23"].value, "t")
+            self.assertEqual(sheet["B26"].value, "特記事項")
+            self.assertEqual(sheet["C28"].value, "PO:PO-1（設備順 1）")
+            self.assertEqual(sheet["C29"].value, "PO:PO-2（設備順 2）")
             self.assertFalse(sheet.row_breaks.brk)
+            self.assertEqual(len(sheet._images), 1)
+            self.assertEqual(sheet._images[0].anchor._from.row, 20)
+            self.assertGreater(sheet._images[0].anchor._from.col, 2)
+
+    def test_workbook_circles_the_requested_period_or_infers_it_from_time(self):
+        form = move_in_request.shipment_defaults(sample_data(2), shipment_id="ship-1")
+        for time, selection, expected in (
+            ("", "", []),
+            ("09:30", "", [2]),
+            ("１３：３０～１４：００", "", [3]),
+            ("11:30～12:30", "", [2, 3]),
+            ("9:30PM", "", [3]),
+            ("10:00", "PM", [3]),
+        ):
+            with self.subTest(time=time, selection=selection):
+                form.update(move_in_time=time, move_in_period=selection)
+                sheet = move_in_request.build_workbook(form).active
+                self.assertEqual(sheet["C21"].value, "AM　・　PM")
+                self.assertEqual([image.anchor._from.col for image in sheet._images],
+                                 expected)
 
     def test_workbook_breaks_at_first_page_capacity(self):
-        for device_count, page_breaks in ((10, []), (11, [22])):
+        for device_count, page_breaks in ((3, []), (4, [15])):
             with self.subTest(device_count=device_count):
                 form = move_in_request.shipment_defaults(
                     sample_data(device_count), shipment_id="ship-1"
@@ -100,14 +129,14 @@ class MoveInRequestTests(unittest.TestCase):
             move_in_request.export_xlsx(form, path)
             sheet = load_workbook(path).active
             breaks = [br.id for br in sheet.row_breaks.brk]
-            self.assertEqual(len(breaks), 3)
-            headers = [row for row in range(12, sheet.max_row) if sheet[f"A{row}"].value == "No."]
-            self.assertEqual(headers, [12] + [br + 1 for br in breaks])
+            self.assertGreater(len(breaks), 1)
+            headers = [row for row in range(11, sheet.max_row) if sheet[f"B{row}"].value == "項　　　目"]
+            self.assertEqual(headers, [11] + [br + 1 for br in breaks])
             self.assertIsNone(sheet.print_title_rows)
             self.assertEqual(
-                [(sheet[f"A{row}"].value, sheet[f"C{row}"].value)
-                 for row in range(13, sheet.max_row) if sheet[f"N{row}"].value in ("PO-1", "PO-2")],
-                [(i + 1, f"2580{i}") for i in range(100)],
+                [sheet[f"L{row}"].value for row in range(13, sheet.max_row)
+                 if str(sheet[f"L{row}"].value).startswith("26BS006-")],
+                [f"26BS006-{i:02}" for i in range(1, 101)],
             )
             self.assertEqual(
                 sum(cell.value == "现场需要分两次进场" for row in sheet.iter_rows() for cell in row),
@@ -143,7 +172,8 @@ class MoveInRequestTests(unittest.TestCase):
             data = sample_data()
             api.save_data(data, state["rules"])
             defaults = api.get_move_in_request_defaults("ship-1")
-            defaults.update({"move_in_date": "2026-08-31", "contact": "测试联系人"})
+            defaults.update(move_in_date="2026-08-31", contact="测试联系人",
+                            move_in_time="09:00", move_in_period="PM")
 
             output_dir = root / "搬入依頼書"
             with mock.patch.object(
@@ -155,7 +185,10 @@ class MoveInRequestTests(unittest.TestCase):
             self.assertTrue(output.is_file())
             self.assertEqual(output.parent, output_dir)
             self.assertEqual(result["device_count"], 2)
-            self.assertEqual(load_workbook(output).active["B13"].value, "KT1000FI")
+            sheet = load_workbook(output).active
+            self.assertEqual(sheet["B13"].value, "KT1000FI")
+            self.assertEqual(sheet["K20"].value, "09:00")
+            self.assertGreater(sheet._images[0].anchor._from.col, 2)
 
     def test_api_export_rejects_stale_database_revision(self):
         with tempfile.TemporaryDirectory() as tmp:

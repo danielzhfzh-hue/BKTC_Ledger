@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-__version__ = "1.15.5"
+__version__ = "1.15.6"
 APP_DISPLAY_NAME = "上海康肯销售订单管理系统"
 REPO = "danielzhfzh-hue/BKTC_Ledger"
 CANONICAL_PROJECT_ROOT = "/Users/danielzhu/projects/订单整理/BKTC_Ledger"
@@ -820,7 +820,7 @@ class Api:
         # Keep the authoritative device/order fields from SQLite.  Only the
         # explicitly supplemental form fields are accepted from the dialog.
         merged = dict(defaults)
-        for key in ("issue_date", "move_in_date", "move_in_time", "contact",
+        for key in ("issue_date", "move_in_date", "move_in_time", "move_in_period", "contact",
                     "vehicle_type", "vehicle_tonnage", "vehicle_note", "department",
                     "other_department", "notes", "manager", "issuer", "customer",
                     "address", "has_customer_id"):

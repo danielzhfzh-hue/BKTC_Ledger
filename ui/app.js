@@ -114,13 +114,130 @@ function setDateInputValue(input, raw) {
   }
 }
 
+const dateCalendar = document.createElement("div");
+dateCalendar.id = "dateCalendar";
+dateCalendar.className = "date-calendar";
+dateCalendar.setAttribute("role", "dialog");
+dateCalendar.setAttribute("aria-label", "选择日期");
+dateCalendar.hidden = true;
+document.body.append(dateCalendar);
+
 let activeDatePicker = null;
-document.addEventListener("pointerdown", (event) => {
-  if (!activeDatePicker || activeDatePicker.contains(event.target)) return;
-  const native = activeDatePicker.querySelector(".date-picker-native");
+
+function localDateValue(date) {
+  return [String(date.getFullYear()).padStart(4, "0"),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+function closeDatePicker(restoreFocus = false) {
+  if (!activeDatePicker) return;
+  const { button } = activeDatePicker;
   activeDatePicker = null;
-  native?.blur();
+  button.setAttribute("aria-expanded", "false");
+  if (restoreFocus && button.isConnected) button.focus({ preventScroll: true });
+  dateCalendar.hidden = true;
+}
+
+function positionDateCalendar() {
+  if (!activeDatePicker) return;
+  const { wrapper } = activeDatePicker;
+  if (!wrapper.getClientRects().length) {
+    closeDatePicker();
+    return;
+  }
+  const rect = wrapper.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = dateCalendar;
+  const left = Math.max(4, Math.min(rect.left, window.innerWidth - width - 4));
+  const top = rect.bottom + height + 8 <= window.innerHeight
+    ? rect.bottom + 4 : Math.max(4, rect.top - height - 4);
+  dateCalendar.style.left = left + "px";
+  dateCalendar.style.top = top + "px";
+}
+
+function renderDateCalendar(day, focusDay = false) {
+  const { native } = activeDatePicker;
+  const year = day.getFullYear();
+  const month = day.getMonth();
+  const monthStart = new Date(day);
+  monthStart.setDate(1);
+  const offset = (monthStart.getDay() + 6) % 7;
+  const dayValue = localDateValue(day);
+  const today = localDateValue(new Date());
+  const days = Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(monthStart);
+    date.setDate(1 + index - offset);
+    const value = localDateValue(date);
+    if (date.getFullYear() < 1 || date.getFullYear() > 9999) return "<span></span>";
+    const classes = [date.getMonth() !== month ? "other-month" : "",
+      value === native.value ? "selected" : ""].join(" ");
+    return `<button type="button" class="${classes}" data-date="${value}" aria-label="${value}"
+      aria-pressed="${value === native.value}" ${value === today ? 'aria-current="date"' : ""}
+      tabindex="${value === dayValue ? 0 : -1}">${date.getDate()}</button>`;
+  });
+  dateCalendar.innerHTML = `
+    <div class="date-calendar-header">
+      <button type="button" data-month="-1" aria-label="上个月" ${year === 1 && month === 0 ? "disabled" : ""}>‹</button>
+      <strong aria-live="polite">${year}年${month + 1}月</strong>
+      <button type="button" data-month="1" aria-label="下个月" ${year === 9999 && month === 11 ? "disabled" : ""}>›</button>
+    </div>
+    <div class="date-calendar-days">
+      ${[..."一二三四五六日"].map(label => `<span>${label}</span>`).join("")}
+      ${days.join("")}
+    </div>`;
+  activeDatePicker.day = day;
+  positionDateCalendar();
+  if (focusDay && activeDatePicker) {
+    dateCalendar.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+  }
+}
+
+dateCalendar.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button || !activeDatePicker) return;
+  const { native, day } = activeDatePicker;
+  if (button.dataset.month) {
+    const next = new Date(day);
+    next.setMonth(next.getMonth() + Number(button.dataset.month), 1);
+    renderDateCalendar(next);
+    const nextButton = dateCalendar.querySelector(`[data-month="${button.dataset.month}"]`);
+    (nextButton.disabled ? dateCalendar.querySelector('[tabindex="0"]') : nextButton)
+      ?.focus({ preventScroll: true });
+    return;
+  }
+  const value = button.dataset.date;
+  closeDatePicker(true);
+  if (!value || native.value === value) return;
+  native.value = value;
+  native.dispatchEvent(new Event("input", { bubbles: true }));
+  native.dispatchEvent(new Event("change", { bubbles: true }));
+});
+
+dateCalendar.addEventListener("keydown", (event) => {
+  const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
+  if (!activeDatePicker || !event.target.dataset.date || !offset) return;
+  event.preventDefault();
+  const next = new Date(activeDatePicker.day);
+  next.setDate(next.getDate() + offset);
+  if (next.getFullYear() >= 1 && next.getFullYear() <= 9999) renderDateCalendar(next, true);
+});
+
+document.addEventListener("keydown", (event) => {
+  if (!activeDatePicker || event.key !== "Escape") return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeDatePicker(true);
 }, true);
+document.addEventListener("pointerdown", (event) => {
+  if (activeDatePicker && !activeDatePicker.wrapper.contains(event.target)
+      && !dateCalendar.contains(event.target)) closeDatePicker();
+}, true);
+document.addEventListener("focusin", (event) => {
+  if (activeDatePicker && !activeDatePicker.wrapper.contains(event.target)
+      && !dateCalendar.contains(event.target)) closeDatePicker();
+});
+window.addEventListener("resize", positionDateCalendar);
+document.addEventListener("scroll", positionDateCalendar, true);
 
 function enhanceDateInput(native) {
   if (!(native instanceof HTMLInputElement) || native.type !== "date" || native.dataset.dateEnhanced) return;
@@ -142,7 +259,13 @@ function enhanceDateInput(native) {
   picker.className = "date-entry-button";
   picker.textContent = "▦";
   picker.title = "选择日期";
-  picker.setAttribute("aria-label", "选择日期");
+  const label = native.getAttribute("aria-label") || native.dataset.f
+    || native.closest("label")?.textContent?.trim();
+  if (label) text.setAttribute("aria-label", label);
+  picker.setAttribute("aria-label", label ? `${label}：选择日期` : "选择日期");
+  picker.setAttribute("aria-haspopup", "dialog");
+  picker.setAttribute("aria-controls", dateCalendar.id);
+  picker.setAttribute("aria-expanded", "false");
   const parent = native.parentNode;
   parent.insertBefore(wrapper, native);
   wrapper.append(text, picker, native);
@@ -183,21 +306,19 @@ function enhanceDateInput(native) {
   };
   native.addEventListener("input", syncProxy);
   native.addEventListener("change", syncProxy);
-  const releasePicker = () => {
-    if (activeDatePicker === wrapper) activeDatePicker = null;
-  };
-  native.addEventListener("input", releasePicker);
-  native.addEventListener("change", releasePicker);
-  native.addEventListener("cancel", releasePicker);
+  // Keep the input mounted until the calendar takes focus, including blank grid cells.
+  picker.addEventListener("mousedown", (event) => event.preventDefault());
   picker.addEventListener("click", () => {
-    activeDatePicker = wrapper;
-    try {
-      if (typeof native.showPicker === "function") native.showPicker();
-      else { native.focus(); native.click(); }
-    } catch (_) {
-      native.focus();
-      native.click();
+    if (activeDatePicker?.button === picker) {
+      closeDatePicker(true);
+      return;
     }
+    closeDatePicker();
+    activeDatePicker = { button: picker, wrapper, native };
+    picker.setAttribute("aria-expanded", "true");
+    dateCalendar.hidden = false;
+    const selected = new Date(native.value + "T12:00:00");
+    renderDateCalendar(Number.isNaN(selected.getTime()) ? new Date() : selected, true);
   });
 }
 
@@ -213,8 +334,10 @@ const dateInputObserver = new MutationObserver((mutations) => {
       if (node.nodeType === Node.ELEMENT_NODE) enhanceDateInputs(node);
     }
   }
+  if (activeDatePicker && !activeDatePicker.wrapper.getClientRects().length) closeDatePicker();
 });
-dateInputObserver.observe(document.body, { childList: true, subtree: true });
+dateInputObserver.observe(document.body, { childList: true, subtree: true,
+  attributes: true, attributeFilter: ["class"] });
 
 function coverageValues(value) {
   return s(value).split(/[;；\r\n]+/).map((x) => x.trim()).filter(Boolean);
@@ -890,6 +1013,7 @@ function renderGrid() {
   const wrap = $("gridWrap");
   const viewH = wrap.clientHeight || 600;
   const scrollTop = wrap.scrollTop || 0;
+  state.gridScrollTop = scrollTop;
   let start = 0, end = total;
   if (total > 300) {
     start = Math.max(0, Math.floor(scrollTop / ROW_H) - BUFFER);
@@ -1215,6 +1339,7 @@ $("gridBody").addEventListener("change", (e) => {
     updateMoveInButton();
     return;
   }
+  if (e.target.matches(".date-entry-text") && activeDatePicker?.wrapper.contains(e.target)) return;
   const tr = e.target.closest("tr");
   if (tr) {
     const ri = Number(tr.dataset.ri);
@@ -1241,8 +1366,10 @@ function selectRow(ri, extend) {
   applySelectionClasses();
 }
 
-$("gridWrap").addEventListener("scroll", () => {
-  if (state.tab === "摘要" || state._raf) return;
+$("gridWrap").addEventListener("scroll", (event) => {
+  const wrap = event.currentTarget;
+  if ((state.data?.[state.tab]?.length || 0) <= 300
+      || wrap.scrollTop === state.gridScrollTop || state._raf) return;
   state._raf = requestAnimationFrame(() => { state._raf = null; renderGrid(); });
 });
 
@@ -1256,7 +1383,7 @@ $("gridBody").addEventListener("mousedown", (e) => {
   selectRow(Number(tr.dataset.ri), e.shiftKey || e.metaKey || e.ctrlKey);
 });
 
-// 空日期单元格：点击才挂日期选择器（macOS 原生 picker 会把空值显示成"今天"，造成"假数据"错觉）
+// 空日期单元格在点击时进入编辑。
 $("gridBody").addEventListener("click", (e) => {
   const picker = e.target.closest(".coverage-picker");
   if (picker) {
@@ -1275,7 +1402,7 @@ $("gridBody").addEventListener("click", (e) => {
 $("gridBody").addEventListener("focusout", (e) => {
   const inp = e.target;
   const wrapper = inp.closest(".date-entry");
-  if (wrapper && wrapper.contains(e.relatedTarget)) return;
+  if (wrapper && (wrapper.contains(e.relatedTarget) || activeDatePicker?.wrapper === wrapper)) return;
   const native = inp.type === "date" ? inp : wrapper?.querySelector("input[type=\"date\"]");
   if (native && native.value === "") {
     const td = native.closest("td.date-cell");

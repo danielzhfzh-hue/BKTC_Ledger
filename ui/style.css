@@ -330,11 +330,25 @@ td.cb input { width: auto; min-width: 0; }
   border-radius: 3px; cursor: pointer; font: inherit;
 }
 .date-entry-button:hover { color: var(--teal-deep); background: var(--brand-soft); }
-.date-entry .date-picker-native {
-  position: absolute !important; top: 50%; right: 2px; z-index: 0; transform: translateY(-50%);
-  width: 28px !important; min-width: 28px !important; height: 25px !important; min-height: 25px !important;
-  padding: 0 !important; border: 0 !important; opacity: 0; pointer-events: none;
+.date-entry .date-picker-native, .date-calendar[hidden] { display: none; }
+.date-calendar {
+  position: fixed; z-index: 800; width: min(252px, calc(100vw - 8px));
+  padding: 8px; color: var(--ink); background: #fff;
+  border: 1px solid var(--line-strong); border-radius: 6px;
+  box-shadow: 0 6px 22px rgba(6,28,48,.24);
 }
+.date-calendar-header {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;
+}
+.date-calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.date-calendar-days span { padding: 4px 0; text-align: center; color: var(--muted); }
+.date-calendar button { min-width: 0; height: 28px; padding: 0; border: 0; background: transparent; }
+.date-calendar-header button { width: 28px; font-size: 18px; }
+.date-calendar button.other-month { color: var(--muted); }
+.date-calendar button[aria-current="date"] { box-shadow: inset 0 0 0 1px var(--teal); }
+.date-calendar button:hover { background: var(--brand-soft); }
+.date-calendar button.selected { color: #fff; background: var(--brand); }
+.date-calendar button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 td .date-entry { min-height: 30px; }
 td .date-entry-text {
   min-height: 30px; padding: 5px 33px 5px 7px; background: transparent; border: 0; border-radius: 0;

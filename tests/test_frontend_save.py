@@ -6,6 +6,47 @@ import unittest
 
 class FrontendSaveTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_calendar_closes_before_notifying_form_even_on_same_date(self):
+        source = (pathlib.Path(__file__).resolve().parents[1] / "ui/app.js").read_text(encoding="utf-8")
+        dismiss = source[source.index("function closeDatePicker("):source.index("function positionDateCalendar(")]
+        select = source[source.index('dateCalendar.addEventListener("click"'):
+                        source.index('dateCalendar.addEventListener("keydown"')]
+        script = r'''
+const assert = require("node:assert/strict");
+let click, activeDatePicker;
+const dateCalendar = {
+  hidden: false,
+  addEventListener(name, handler) { click = handler; },
+};
+''' + dismiss + select + r'''
+const button = {
+  isConnected: true,
+  setAttribute(name, value) { this[name] = value; },
+  focus() {},
+};
+const events = [];
+const native = {
+  value: "2026-12-10",
+  dispatchEvent(event) {
+    assert.equal(dateCalendar.hidden, true);
+    events.push(event.type);
+  },
+};
+const day = {dataset: {date: "2026-12-12"}};
+for (const expected of [["input", "change"], []]) {
+  activeDatePicker = {button, native};
+  dateCalendar.hidden = false;
+  click({target: {closest: () => day}});
+  assert.equal(native.value, "2026-12-12");
+  assert.equal(dateCalendar.hidden, true);
+  assert.equal(button["aria-expanded"], "false");
+  assert.deepEqual(events.splice(0), expected);
+}
+'''
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
     def test_custom_quotation_warranty_survives_option_refresh(self):
         source = (pathlib.Path(__file__).resolve().parents[1] / "ui/app.js").read_text(encoding="utf-8")
         render = source[source.index("function renderQuoteOptions("):source.index("function renderQuotePaymentPresets(")]

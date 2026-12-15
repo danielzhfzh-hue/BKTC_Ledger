@@ -1007,3 +1007,67 @@ main { scrollbar-gutter: stable; }
 }
 .erp-detail-section summary { cursor: pointer; font-weight: 700; }
 .erp-detail-section summary + .erp-flow-lanes { margin-top: 8px; }
+
+/* Preserve whole monetary values at the minimum desktop window size. */
+#erpKpis { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(225px, 1.65fr); }
+#erpKpis .value, #erpFinanceKpis .value {
+  max-width: 100%; overflow-x: auto; white-space: nowrap; overflow-wrap: normal;
+  font-size: clamp(17px, 1.4vw, 20px); letter-spacing: -.02em;
+}
+#erpFinanceKpis { grid-template-columns: 1.4fr 1.35fr 1.35fr .77fr .77fr; gap: 10px; }
+#erpFinanceKpis .erp-kpi { padding: 15px 12px; }
+#erpFinanceKpis .value { margin: 6px 0; }
+#erpFinanceKpis .sub { font-size: 12px; }
+.erp-work-row { grid-template-columns: 8px minmax(0,1fr) auto 80px 12px; gap: 10px; margin: 0; padding: 10px 0; }
+.erp-finance-page .erp-card-head { padding: 12px 16px; }
+.erp-finance-page .erp-card-head h3 { font-size: 15px; }
+.erp-finance-page .erp-bucket-row {
+  width: 100%; text-align: left; font: inherit; background: transparent; border: 0;
+  border-bottom: 1px solid var(--line); border-radius: 0; padding: 8px 5px;
+}
+.erp-finance-page .erp-bucket-row:hover { background: var(--brand-soft); }
+.erp-finance-page .erp-bucket-row.active { background: #e1f3ec; box-shadow: inset 3px 0 #16735e; }
+.erp-finance-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.erp-finance-page .erp-bucket-amounts b { color: var(--ink); font-weight: 550; font-variant-numeric: tabular-nums; }
+.finance-tools, .erp-scope {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  font-size: 13px; color: var(--muted); margin-bottom: 14px;
+}
+.finance-tools input { width: 310px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 6px; }
+.finance-tools time, .erp-scope button { margin-left: auto; }
+.erp-scope, .erp-residuals { background: #e6f3ee; color: #185f4f; padding: 10px 14px; border-radius: 7px; }
+.erp-residuals { background: #fff4da; color: #774908; margin: 12px 0; font-size: 13px; }
+.erp-residuals summary { cursor: pointer; }
+.erp-residuals button { display: block; margin-top: 6px; }
+.erp-finance-row small { display: block; color: #875110; }
+.erp-detail-tabs .active { color: #11634f; background: #e6f5ee; }
+.erp-search-results { width: min(480px, 65vw); right: 0; left: auto; max-height: min(460px, 75vh); scroll-padding-bottom: 48px; }
+.erp-search-more { position: sticky; bottom: 0; display: flex; justify-content: space-between; padding: 12px; background: #e1f3ec; color: #155d4c; cursor: pointer; }
+.erp-search-more[aria-selected=true] { box-shadow: inset 0 0 0 2px var(--brand); }
+@media (max-width: 1320px) {
+  .erp-order-filters { flex-wrap: wrap; gap: 8px; }
+  #erpOrderStages { min-width: 100%; margin: 0; padding: 0; flex-wrap: wrap; }
+  .erp-order-search { width: 100%; margin-bottom: 6px; }
+  #erpOrderSearch { width: 310px; }
+  #erpOrderCount { margin-right: auto; }
+  .erp-order-table { table-layout: fixed; min-width: 0; width: 100%; }
+  .erp-order-table :is(thead,tbody) tr > :is(:nth-child(4),:nth-child(7)) { display: none; }
+  .erp-order-table thead th:nth-child(1) { width: 14%; }
+  .erp-order-table thead th:nth-child(2) { width: 30%; }
+  .erp-order-table thead th:nth-child(3) { width: 21%; }
+  .erp-order-table thead th:nth-child(5) { width: 15%; }
+  .erp-order-table thead th:nth-child(6) { width: 20%; }
+  .erp-order-table :is(td,th) { padding: 10px 8px; min-width: 0; white-space: normal; }
+  .erp-order-table td :is(small,strong) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .erp-order-table .erp-table-action button { white-space: normal; line-height: 1.35; text-align: left; }
+  .erp-table-wrap { margin: 0; }
+  #erpFinanceKpis { grid-template-columns: repeat(6, minmax(0,1fr)); }
+  #erpFinanceKpis .erp-kpi { grid-column: span 2; min-height: 0; padding: 10px 14px; }
+  #erpFinanceKpis .erp-kpi:nth-child(n+4) { grid-column: span 3; flex-direction: row; justify-content: flex-start; gap: 12px; align-items: center; }
+  #erpFinanceKpis .erp-kpi:nth-child(n+4) .value { margin: 0; font-size: 16px; }
+  .erp-finance-page .erp-bucket-row { grid-template-columns: 100px 42px 1fr; }
+}
+.erp-search-tabs { display: flex; gap: 5px; position: sticky; top: 0; padding: 8px; background: var(--bg); }
+.erp-search-tabs button[aria-pressed="true"] { background: var(--brand); color: white; }
+.erp-search-results { scroll-padding-top: 52px; }
+.erp-search-item[hidden] { display: none; }

@@ -670,13 +670,13 @@ def summary(data):
     return counts
 
 
-def unpaid_report_rows(data, rules=None, *, already_derived=False, as_of=None):
+def unpaid_report_rows(data, rules=None, *, already_derived=False, as_of=None, residuals=None):
     """Return JSON-safe rows using the same calculation as the generated unpaid sheet."""
     if not already_derived:
         data = derive(data, as_of=as_of)
     rows = compute_unpaid_rows(
         data["合同订单"], data["付款条件"], data["发货批次"],
-        data["开票记录"], data["回款记录"], data["设备台账"], rules, as_of=as_of,
+        data["开票记录"], data["回款记录"], data["设备台账"], rules, as_of=as_of, residuals=residuals,
     )
     public_fields = [
         "客户", "JOB No", "批次", "款类", "预警等级", "开票日期",

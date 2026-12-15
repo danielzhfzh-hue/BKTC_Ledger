@@ -17,6 +17,7 @@
 合并规则：发货批次/出荷日/出荷台数按批整段合并；开票按发票覆盖合并；
           回款按回款覆盖整段合并（中间夹免费/未覆盖行也连成一段，与源表一致）。
 """
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import os
 import re
@@ -676,7 +677,7 @@ def write_job_sheet(ws, job, ctr, devs, tms, ships, shp_key, invs, pays, rules=N
                 formula = (f'=IF({inv_expr}=0,"",'
                            f'IF({pc},"待确认",'
                            f'IF(AND({rc}=1,{wc}<>"",TODAY()<={wc}),"未到期",'
-                           f'IF({pay_expr}+{tol:g}>={inv_expr},"已回款",'
+                           f'IF(ROUND(({inv_expr})-({pay_expr}),2)<={tol:g},"已回款",'
                            f'IF({dc}="","未到期",IF({dc}<TODAY(),"逾期","未到期"))))))')
                 set_cell(ws, r, cidx, formula, align=AL_C, trusted_formula=True)
     for cidx, *_ in hidden_specs:
@@ -707,7 +708,13 @@ AR_OVERRIDES = "应收逾期调整"
 AR_OVERRIDE_STATUS = "⑤手动不逾期"
 
 
-def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices, rules=None, *, as_of=None):
+def settlement_amount(value):
+    """Round the allocated balance once, matching Excel ROUND(...,2)."""
+    # Neutralize sub-cent binary noise left by proportional allocations.
+    return float(Decimal(str(round(value, 8))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices, rules=None, *, as_of=None, residuals=None):
     """计算未回收行（含应收常量、静态原因与预警豁免标记）。"""
     rules = {**DEFAULT_RULES, **(rules or {})}
     tol = rules['金额容差']
@@ -737,6 +744,13 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
     for x in devices:
         dev_by.setdefault(s(x['JOB No']), []).append(x)
     cust = {s(c['JOB No']): s(c['客户']) for c in contracts}
+
+    def within_tolerance(job, batch, kind, amount):
+        if amount > tol:
+            return False
+        if amount > 0 and residuals is not None:
+            residuals.append(dict(job=job, batch=batch, kind=kind, amount=amount))
+        return True
 
     for job in jobs:
         tms = [term for term in terms_by.get(job, []) if s(term.get('款类'))]
@@ -793,7 +807,8 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                 for t in types:
                     paid_t = sum(num(p['含税金额']) or 0 for p in pay_by_t[t])
                     unpaid = max(0.0, total * rates.get(t, 0.0) - paid_t)
-                    if unpaid > tol:
+                    unpaid = settlement_amount(unpaid)
+                    if not within_tolerance(job, '（未制造）', t, unpaid):
                         rows.append({'客户': cust[job], 'JOB No': job, '批次': '（未制造）',
                                      '款类': t, '预警等级': '④待确认', '开票日期': '',
                                      '预定回收日期': '', '未回收金额': round(unpaid, 2),
@@ -884,17 +899,15 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
         for (batch, t), a in agg.items():
             batch_recv[batch] = batch_recv.get(batch, 0.0) + a['应收']
             batch_paid[batch] = batch_paid.get(batch, 0.0) + a['已回']
-        skip_batches = {b for b in batch_recv if batch_paid.get(b, 0.0) >= batch_recv[b] - tol}
+        skip_batches = {b for b in batch_recv if settlement_amount(batch_recv[b] - batch_paid.get(b, 0.0)) <= tol}
 
         for (batch, t), a in sorted(agg.items(),
                                     key=lambda kv: (cust[job], job, natural_batch_key(kv[0][0]),
                                                     CANON.get(kv[0][1], 99))):
-            if batch in skip_batches:
+            unpaid = settlement_amount(max(0.0, a['应收'] - a['已回']))
+            if within_tolerance(job, batch, t, unpaid) or batch in skip_batches:
                 continue
-            unpaid = max(0.0, a['应收'] - a['已回'])
-            if unpaid <= tol:
-                continue
-            uninv = max(0.0, a['应收'] - a['已开'])
+            uninv = settlement_amount(max(0.0, a['应收'] - a['已开']))
             due = max((d for d in a['dues'] if d), default=None)
             inv_date = max((d for d in a['inv_dates'] if d), default=None)
             term = term_by_kind.get(t)
@@ -1019,7 +1032,7 @@ def build_unpaid_sheet(wb, contracts, terms, shipments, invoices, payments, devi
             batch_c = info['batch_col']
             last = 5 + info['n_rows']
             crit = f'"{row["raw_batch"]}"' if row['raw_batch'] else '""'
-            amt_f = (f"=MAX(0,ROUND({row['recv']:.4f}-"
+            amt_f = (f"=MAX(0,ROUND({row['recv']:.10f}-"
                      f"SUMIFS('{job}'!${pay_c}$6:${pay_c}${last},"
                      f"'{job}'!${batch_c}$6:${batch_c}${last},$C{r}),2))")
             warn_f = (f'=IF($H{r}<={tol:g},"已回清",'

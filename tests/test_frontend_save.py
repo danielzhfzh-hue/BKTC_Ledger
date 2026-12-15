@@ -6,6 +6,24 @@ import unittest
 
 class FrontendSaveTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_global_search_keeps_late_matches_and_distinct_tabs(self):
+        source = (pathlib.Path(__file__).resolve().parents[1] / "ui/erp_v2.js").read_text(encoding="utf-8")
+        function = source[source.index("  function globalMatches("):source.index("  function sumBucketAmounts(")]
+        script = r"""
+const assert = require("node:assert/strict");
+const searchRecords = Array.from({length: 30}, (_, n) => ({job: String(n), tab: "总览", text: "match"}));
+searchRecords.push({...searchRecords[0]}, {...searchRecords[0], tab: "设备"});
+""" + function + r"""
+const rows = globalMatches("MATCH");
+assert.equal(rows.length, 31);
+assert.equal(rows[12].job, "12");
+assert.equal(rows[30].tab, "设备");
+assert.equal(globalMatches("none").length, 0);
+"""
+        result = subprocess.run(["node"], input=script, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
     def test_custom_quotation_warranty_survives_option_refresh(self):
         source = (pathlib.Path(__file__).resolve().parents[1] / "ui/app.js").read_text(encoding="utf-8")
         render = source[source.index("function renderQuoteOptions("):source.index("function renderQuotePaymentPresets(")]
@@ -195,6 +213,8 @@ assert.equal(result.aging[0].count, 3);
 assert.equal(result.aging[0].amounts.RMB, 0.3);
 assert.equal(finance.rows.length, 4);
 assert.equal(filteredFinance(finance, "missing").rows.length, 0);
+assert.deepEqual(filteredFinance(finance, "金额待定").rows.map(r => r.job), ["D"]);
+assert.deepEqual(filteredFinance(finance, "金额待定").open_amounts, {});
 '''
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

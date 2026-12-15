@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class ErpV2UiTests(unittest.TestCase):
     def test_order_list_does_not_truncate_matching_rows(self):
         source = (ROOT / "ui" / "erp_v2.js").read_text(encoding="utf-8")
-        recent = source[source.index("  function renderOrderList()"):source.index("  function renderWorkList()")]
+        recent = source[source.index("  function renderOrderList()"):source.index("  function actionLane(")]
         self.assertNotIn(".slice(", recent)
         self.assertIn('$("erpOrderCount").textContent', recent)
 
@@ -76,17 +76,17 @@ class ErpV2UiTests(unittest.TestCase):
     def test_summary_panel_id_is_unique_and_dashboard_sections_are_siblings(self):
         html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
         self.assertEqual(html.count('id="panel-摘要"'), 1)
-        self.assertEqual(html.count('class="erp-card erp-work-card"'), 1)
-        self.assertEqual(html.count('class="erp-card erp-recent"'), 1)
-        work_end = html.index('</section>', html.index('class="erp-card erp-work-card"'))
-        recent_start = html.index('class="erp-card erp-recent"')
+        self.assertEqual(html.count('id="erpWorkList"'), 1)
+        self.assertEqual(html.count('id="erpActivityList"'), 1)
+        work_end = html.index('</section>', html.index('id="erpWorkList"'))
+        recent_start = html.index('<section aria-label="最近动态">')
         self.assertLess(work_end, recent_start)
 
     def test_frontend_consumes_canonical_workspace_and_order_tabs(self):
         source = (ROOT / "ui" / "erp_v2.js").read_text(encoding="utf-8")
         for marker in (
             'call("get_erp_workspace", snapshot.data, snapshot.rules)',
-            'const DETAIL_TABS = ["总览", "设备", "发货", "开票", "回款", "应收", "付款条件", "审计"]',
+            'const DETAIL_TABS = ["总览", "设备", "发货", "验收", "开票", "回款", "应收", "付款条件", "审计"]',
             'function renderFinance()',
             'function renderMasterData()',
             'data-work-postpone=',

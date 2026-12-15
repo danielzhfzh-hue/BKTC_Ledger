@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import patch
-from datetime import date
+from datetime import date, timedelta
+
+from build_ledger_main import settlement_amount
 
 import core
 import order_ops
@@ -23,6 +25,50 @@ def sample_domain_data():
 
 
 class OrderOpsTests(unittest.TestCase):
+    def test_settlement_uses_excel_half_up_precision(self):
+        for raw, expected in [(0.009, .01), (.01, .01), (.012, .01), (.015, .02), (.02, .02)]:
+            with self.subTest(raw=raw):
+                self.assertEqual(settlement_amount(raw), expected)
+
+    def test_fractional_tail_is_visible_without_an_overdue_action(self):
+        data = sample_domain_data()
+        data["设备台账"][0]["未税单价"] = 100.40
+        data["回款记录"] = [{"记录ID": "p1", "JOB No": "26BS001", "款类": "发货款",
+                             "回款日": "2026-09-01", "含税金额": 113.44, "覆盖批次": "1"}]
+        w = order_ops.build_workspace(data, {"金额容差": .01}, today="2026-10-01")
+        self.assertEqual([(x["batch"], x["amount"]) for x in w["residuals"]], [("1", .01)])
+        self.assertEqual(w["finance"]["overdue_amounts"], {"RMB": 113})
+        self.assertFalse(any(x["source_id"] == "1:发货款" for x in w["actions"]))
+        strict = order_ops.build_workspace(data, {"金额容差": 0}, today="2026-10-01")
+        self.assertEqual(strict["residuals"], [])
+        self.assertEqual(strict["finance"]["overdue_amounts"], {"RMB": 113.01})
+
+    def test_new_shipment_does_not_hide_older_pending_devices(self):
+        for days, priority in [(13, None), (14, "medium"), (29, "medium"), (30, "high")]:
+            with self.subTest(days=days):
+                data = sample_domain_data()
+                data["设备台账"][0].pop("质保开始日")
+                data["发货批次"][0]["出荷日"] = (date(2026, 9, 30) - timedelta(days=days)).isoformat()
+                w = order_ops.build_workspace(data, today="2026-09-30")
+                self.assertEqual(w["kpis"]["pending_accept_devices"], 2)
+                actions = [a for a in w["actions"] if a["type"] == "acceptance_wait"]
+                self.assertEqual([a["priority"] for a in actions], [priority] if priority else [])
+                if actions:
+                    self.assertIn(f"{days} 天", actions[0]["title"])
+                    self.assertEqual(actions[0]["source_id"], "1")
+                data["设备台账"][0]["质保开始日"] = "2026-09-30"
+                w = order_ops.build_workspace(data, today="2026-09-30")
+                self.assertEqual(w["kpis"]["pending_accept_devices"], 1)
+                self.assertFalse(any(a["type"] == "acceptance_wait" for a in w["actions"]))
+
+    def test_future_shipment_does_not_offset_pending_count(self):
+        data = sample_domain_data()
+        data["设备台账"][0].pop("质保开始日")
+        data["设备台账"][1]["质保开始日"] = "2026-09-21"
+        w = order_ops.build_workspace(data, today="2026-09-22")
+        self.assertEqual(w["orders"][0]["pending_accept"], 1)
+        self.assertEqual(w["orders"][0]["acceptance"][0]["batch"], "1")
+
     def test_workspace_reporting_date_reaches_underlying_warning_calculation(self):
         workspace = order_ops.build_workspace(sample_domain_data(), today="2026-07-01")
         self.assertTrue(workspace["finance"]["rows"])
@@ -77,6 +123,7 @@ class OrderOpsTests(unittest.TestCase):
         workspace = order_ops.build_workspace(data, today="2026-09-27")
         row = workspace["finance"]["rows"][0]
         self.assertIsNone(row["amount"])
+        self.assertEqual(workspace["finance"]["open_amounts"], {})
         self.assertEqual(row["预警等级"], "④待确认")
         self.assertEqual(workspace["orders"][0]["risk_code"], "terms_missing")
         self.assertIsNone(workspace["orders"][0]["outstanding"])

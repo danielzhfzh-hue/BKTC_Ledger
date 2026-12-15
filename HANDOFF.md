@@ -1,5 +1,13 @@
 # 工程交接
 
+## 2026-12-15 主线切换 · 1.15.8
+
+- 唯一开发入口为 `main`。本机主工作树是 `BKTC_Ledger-ui/`，沿用 1.15.7 的工作台、订单档案、应收人工调整和日期控件，合入 1.15.6 的搬入依頼書及 AM／PM 支持。
+- 旧远程主线保留在 `archive/main-before-ui`（590007b），旧发布线 1617597 仅供历史回查。下方是历史交接记录。
+- 本机原 `BKTC_Ledger/data/` 继续存放唯一业务库和 Excel 导出，切换工作树时不复制数据库。旧工作树保留 Git 元数据，请勿直接移除。
+- 本机 Apple 芯片应用在 `releases/ui/1.15.8/BKTC_Ledger.app`。构建与推送主分支不会自动更新 VPS 清单。
+- 验证命令为 `python -m unittest discover -s tests`。发布前检查跨平台构建和目标系统安装。
+
 ## 2026-12-08 打包 1.15.6
 
 - 源码分支为 `release/vps-updater-1.15.6`，构建提交为 `7ad447b`。Windows x64 和 macOS arm64 的[构建和测试](https://github.com/danielzhfzh-hue/BKTC_Ledger/actions/runs/47983472669)均已通过。

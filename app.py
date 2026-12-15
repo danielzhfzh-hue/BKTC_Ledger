@@ -132,9 +132,7 @@ def _portable_default(filename, executable=None):
     for candidate in candidates:
         if os.path.exists(candidate):
             return candidate
-    canonical = os.path.join(
-        "/Users/danielzhu/projects/订单整理/BKTC_Ledger", "data", filename
-    )
+    canonical = os.path.join(CANONICAL_PROJECT_ROOT, "data", filename)
     if sys.platform == "darwin" and os.path.exists(canonical):
         return canonical
     for directory in [executable_dir, *[os.path.dirname(x) for x in candidates]]:
@@ -399,7 +397,11 @@ def _prefer_canonical_mac_data(path, filename, platform_name=None, project_root=
 
 def _source_default(filename, legacy_path, platform=None):
     """Use the repository's persistent data directory in source mode."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", filename)
+    root = os.path.dirname(os.path.abspath(__file__))
+    if (platform or sys.platform) == "darwin" and root == CANONICAL_PROJECT_ROOT + "-ui":
+        # The main checkout changed; keep the original working database in place.
+        root = CANONICAL_PROJECT_ROOT
+    return os.path.join(root, "data", filename)
 
 
 if IS_FROZEN:

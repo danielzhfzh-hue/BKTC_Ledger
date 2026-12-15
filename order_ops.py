@@ -70,7 +70,8 @@ def _stable_id(*parts: Any) -> str:
 def _group_amount(rows: list[dict[str, Any]], amount_field: str = "amount") -> dict[str, float]:
     totals: dict[str, float] = defaultdict(float)
     for row in rows:
-        totals[_text(row.get("currency")) or "RMB"] += _num(row.get(amount_field))
+        if row.get(amount_field) is not None:
+            totals[_text(row.get("currency")) or "RMB"] += _num(row.get(amount_field))
     return {currency: round(amount, 2) for currency, amount in sorted(totals.items())}
 
 
@@ -185,9 +186,18 @@ def build_order_snapshots(data: dict[str, list[dict[str, Any]]], rules=None,
             if shipment_dates.get(_text(x.get("发货批次")))
             and shipment_dates[_text(x.get("发货批次"))] > current
         ]
-        accepted_devices = [
-            x for x in devices
-            if _text(x.get("验收状态")) == "已验收" or _text(x.get("质保开始日"))
+        def accepted(device):
+            return _text(device.get("验收状态")) == "已验收" or bool(_text(device.get("质保开始日")))
+
+        accepted_devices = [x for x in devices if accepted(x)]
+        pending_batches = defaultdict(int)
+        for device in shipped_devices:
+            if not accepted(device):
+                pending_batches[_text(device.get("发货批次"))] += 1
+        acceptance = [
+            {"batch": batch, "count": count, "date": shipment_dates[batch].isoformat(),
+             "days": (current - shipment_dates[batch]).days}
+            for batch, count in sorted(pending_batches.items(), key=lambda item: shipment_dates[item[0]])
         ]
         pending_serial = sum(1 for x in devices if not _text(x.get("製造番号")))
         invoice_amount = round(sum(_num(x.get("含税金额")) for x in invoices), 2)
@@ -247,7 +257,7 @@ def build_order_snapshots(data: dict[str, list[dict[str, Any]]], rules=None,
             risk_level, risk_code, risk_label = "medium", "ar_due_soon", "应收临近"
         elif pending_serial:
             risk_level, risk_code, risk_label = "medium", "missing_serial", f"{pending_serial}台待编号"
-        elif outstanding > 0.01:
+        elif outstanding > tolerance:
             risk_level, risk_code, risk_label = "medium", "ar_open", "应收跟进"
 
         quote_id = _text(order.get("来源报价ID"))
@@ -257,6 +267,7 @@ def build_order_snapshots(data: dict[str, list[dict[str, Any]]], rules=None,
             "salesperson": _text(order.get("担当者")),
             "content": _text(order.get("订单内容")) or _text(order.get("设备型号")),
             "currency": currency, "source_quote_id": quote_id, "source_quote_no": quote_no,
+            "pending_accept": sum(pending_batches.values()), "acceptance": acceptance,
             "device_count": len(devices), "shipped_count": len(shipped_devices),
             "scheduled_count": len(scheduled_devices), "accepted_count": len(accepted_devices),
             "pending_serial": pending_serial, "total_untaxed": total_untaxed,
@@ -363,7 +374,7 @@ def build_actions(data: dict[str, list[dict[str, Any]]], rules=None,
         days, job = row["days"], row["job"]
         source = _text(row.get("批次")) + ":" + _text(row.get("款类"))
         if days is None:
-            add(job, "ar_confirm", "medium", "应收日期待确认", _text(row.get("未回收原因")), "", row["amount"], row["currency"], source)
+            add(job, "ar_confirm", "medium", "应收金额待确认" if row["amount"] is None else "应收日期待确认", _text(row.get("未回收原因")), "", row["amount"], row["currency"], source)
         elif days < 0:
             add(job, "ar_overdue", "high", f"应收已逾期 {abs(days)} 天", _text(row.get("款类")), row["due_date"], row["amount"], row["currency"], source)
         elif days <= 7:
@@ -388,14 +399,14 @@ def build_actions(data: dict[str, list[dict[str, Any]]], rules=None,
                     f"发货批次 {batch} 将在 {days} 天内出货",
                     f"{missing} 台待编号" if missing else "制造番号已齐",
                     ship_date.isoformat(), source_id=batch)
-        shipped_dates = [_date(x.get("出荷日")) for x in shipments_by_job.get(job, [])
-                         if _date(x.get("出荷日")) and _date(x.get("出荷日")) <= current]
-        if shipped_dates and snap["accepted_count"] < snap["shipped_count"]:
-            days_since = (current - max(shipped_dates)).days
-            if days_since >= 14:
-                add(job, "acceptance_wait", "high" if days_since >= 30 else "medium",
-                    f"已发货 {days_since} 天仍待验收",
-                    f"{snap['shipped_count'] - snap['accepted_count']} 台待验收")
+        waiting = [batch for batch in snap["acceptance"] if batch["days"] >= 14]
+        if waiting:
+            oldest = waiting[0]
+            count = sum(batch["count"] for batch in waiting)
+            add(job, "acceptance_wait", "high" if oldest["days"] >= 30 else "medium",
+                f"最长待验收 {oldest['days']} 天 · {count} 台已满 14 天",
+                f"最早发货 {oldest['date']} · 共 {snap['pending_accept']} 台待验收",
+                source_id=oldest["batch"])
         if snap["pending_serial"] and not any(a["job"] == job and a["type"] == "shipment_due" for a in actions):
             add(job, "missing_serial", "low", f"{snap['pending_serial']} 台设备待补制造番号")
 
@@ -423,18 +434,20 @@ def build_workspace(data: dict[str, list[dict[str, Any]]], rules=None,
                     work_items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     current = _today(today)
     derived = core.derive(copy.deepcopy(data), as_of=current)
-    prepared = (derived, core.unpaid_report_rows(derived, rules, already_derived=True, as_of=current))
+    residuals = []
+    prepared = (derived, core.unpaid_report_rows(
+        derived, rules, already_derived=True, as_of=current, residuals=residuals))
     orders = build_order_snapshots(data, rules, current, _prepared=prepared)
     finance = build_finance(data, rules, current, _prepared=prepared)
     actions = build_actions(data, rules, current, work_items, _prepared=prepared, _orders=orders, _finance=finance)
     return {
-        "as_of": current.isoformat(), "orders": orders, "actions": actions, "finance": finance,
+        "as_of": current.isoformat(), "residuals": residuals, "orders": orders, "actions": actions, "finance": finance,
         "stage_counts": [{"stage": label, "count": sum(1 for row in orders if row["stage"] == label)} for label in STAGE_LABELS],
         "kpis": {
             "orders": len(orders), "action_count": len(actions),
             "high_action_count": sum(1 for x in actions if x["priority"] == "high"),
             "pending_ship_orders": sum(1 for x in orders if x["device_count"] and x["ship_pct"] < 100),
-            "pending_accept_devices": sum(max(0, x["shipped_count"] - x["accepted_count"]) for x in orders),
+            "pending_accept_devices": sum(x["pending_accept"] for x in orders),
             "pending_serial_devices": sum(x["pending_serial"] for x in orders),
             "open_amounts": finance["open_amounts"], "overdue_amounts": finance["overdue_amounts"],
         },

@@ -68,6 +68,7 @@
           <div id="erpWorkFilters" class="erp-filter-tabs" role="group" aria-label="按环节筛选待办"></div>
           <button id="erpAddWorkItem" class="erp-quiet-button">＋ 新建</button>
         </div>
+        <div id="erpResiduals"></div>
         <div id="erpWorkList" class="erp-work-list"></div>
       </section>
       <section aria-label="最近动态">
@@ -107,13 +108,17 @@
   </section>
 
   <section id="panel-财务驾驶舱" class="panel hidden erp-finance-page">
-    <div class="erp-page-head compact"><div><div class="eyebrow">FINANCE COCKPIT</div><h1>应收与现金流</h1><p>按账龄和未来回款窗口查看应收，并可下钻到 JOB / 款类。</p></div></div>
-    <div id="erpFinanceKpis" class="erp-kpis erp-finance-kpis"></div>
-    <div class="erp-finance-grid">
-      <section class="erp-card"><div class="erp-card-head"><div><span class="eyebrow">AGING</span><h3>应收账龄</h3></div></div><div id="erpAging" class="erp-bucket-list"></div></section>
-      <section class="erp-card"><div class="erp-card-head"><div><span class="eyebrow">CASH FORECAST</span><h3>预计现金流</h3></div></div><div id="erpForecast" class="erp-bucket-list"></div></section>
+    <div class="finance-tools">
+      <input id="erpFinanceFilter" type="search" aria-label="筛选应收" placeholder="筛选订单、客户、批次、款类或原因">
+      <button id="erpFinanceClear">清空筛选</button><time id="erpFinanceDate"></time>
     </div>
-    <section class="erp-card erp-finance-detail"><div class="erp-card-head"><div><span class="eyebrow">AR DETAIL</span><h3>应收明细</h3></div><input id="erpFinanceFilter" placeholder="筛选 JOB / 客户 / 款类"></div><div id="erpFinanceRows" class="erp-finance-rows"></div></section>
+    <div id="erpFinanceKpis" class="erp-kpis erp-finance-kpis"></div>
+    <div id="erpFinanceScope" aria-live="polite"></div>
+    <div class="erp-finance-grid">
+      <section class="erp-card"><div class="erp-card-head"><div><h3>应收账龄</h3></div></div><div id="erpAging" class="erp-bucket-list"></div></section>
+      <section class="erp-card"><div class="erp-card-head"><div><h3>预计现金流</h3></div></div><div id="erpForecast" class="erp-bucket-list"></div></section>
+    </div>
+    <section class="erp-card erp-finance-detail"><div class="erp-card-head"><div><h3>应收明细</h3></div><span id="erpFinanceCount" class="muted"></span></div><div id="erpFinanceRows" tabindex="-1" class="erp-finance-rows"></div></section>
   </section>
 
   <section id="panel-主数据" class="panel hidden erp-master-page">

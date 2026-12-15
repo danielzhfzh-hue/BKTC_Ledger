@@ -50,6 +50,7 @@ class OrderCenterTests(unittest.TestCase):
 state.selection = new Set(); state.auditActions = new Set();
 state.jobFilter = new Set(["26BS001"]); state.dirty = false;
 const nodes = new Map();
+function closeDatePicker() {}
 function $(id) {
   if (id === "erpQuickNew") return null;
   if (!nodes.has(id)) {

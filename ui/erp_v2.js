@@ -4,6 +4,7 @@
   const oldSwitchTab = window.switchTab;
   const oldRenderAll = window.renderAll;
   let selectedJob = "";
+  let acceptanceFilter = "pending";
   let orderOrigin = null;
   let relatedView = null;
   let orderStage = "";
@@ -20,7 +21,7 @@
   const main = document.querySelector("main");
   const orderScopes = {
     ship: ["待发货", (x) => x.device_count > 0 && x.ship_pct < 100],
-    accept: ["待验收", (x) => x.shipped_count > x.accepted_count]
+    accept: ["待验收", (x) => x.pending_accept > 0]
   };
   const actionLanes = {
     shipment_due: ["发货", "发货"], acceptance_wait: ["验收", "验收"],
@@ -63,9 +64,7 @@
   }
 
   function formatAmounts(amounts) {
-    const entries = Object.entries(amounts || {}).filter(function (entry) {
-      return Math.abs(Number(entry[1]) || 0) > 0.0001;
-    });
+    const entries = Object.entries(amounts || {});
     return entries.length
       ? entries.map(function (entry) { return money(entry[1], entry[0]); }).join(" / ")
       : money(0, "RMB");
@@ -79,6 +78,12 @@
       erpWorkspace = null;
       erpMasterData = null;
       searchRecords = [];
+      selectedFinanceBucket = "";
+      $("erpFinanceFilter").value = "";
+      $("erpGlobalSearch").value = "";
+      closeSearch();
+      orderScope = orderStage = workLane = "";
+      $("erpOrderSearch").value = "";
       selectedJob = "";
       orderOrigin = null;
       clearRelatedView();
@@ -163,7 +168,7 @@
         const currencyOrder = a.currency.localeCompare(b.currency);
         if (currencyOrder) return currencyOrder;
       }
-      return direction * (key === "total_untaxed" ? a[key] - b[key] : a[key].localeCompare(b[key], undefined, { numeric: true })) ||
+      return direction * (key === "total_untaxed" ? a.expected_gross - b.expected_gross : a[key].localeCompare(b[key], undefined, { numeric: true })) ||
         b.job.localeCompare(a.job);
     });
     visibleOrders = rows;
@@ -189,7 +194,7 @@
       const rail = Array.from({ length: 6 }, (_, i) => '<i class="' +
         (i < x.stage_index ? "done" : i === x.stage_index ? "current" : "") + '"></i>').join("");
       return '<tr data-job="' + esc(x.job) + '"><td class="erp-order-number"><button class="erp-text-button erp-job" data-job="' + esc(x.job) + '">' + esc(x.job) +
-        '</button><small>' + esc(po) + '</small></td><td class="erp-order-content"><strong>' + esc(x.customer) + '</strong><small>' + esc(orderContentLines(x.content)) +
+        '</button><small>' + esc(po) + '</small></td><td class="erp-order-content" title="' + esc(x.customer + " · " + x.content) + '"><strong>' + esc(x.customer) + '</strong><small>' + esc(orderContentLines(x.content)) +
         '</small></td><td class="erp-contract-value">' + esc(money(x.expected_gross, x.currency)) + '<small>待收 ' +
         esc(money(x.outstanding, x.currency)) + '</small></td><td><span class="erp-link-rail" aria-label="业务进度">' + rail +
         '</span></td><td class="erp-stage-cell"><span class="erp-stage-pill ' + esc(x.risk_level) + '">' + esc(x.stage) + '</span><small>' + esc(x.risk_label) +
@@ -219,6 +224,7 @@
   }
 
   function renderWorkList() {
+    renderResiduals();
     const actions = erpWorkspace?.actions || [];
     const lanes = ["", "设备", "发货", "验收", "财务", "手工待办"];
     $("erpWorkFilters").innerHTML = lanes.map((lane) => filterTab("data-work-lane", lane, lane || "全部待办",
@@ -274,30 +280,49 @@
       '</small></span></button>').join("") || '<p class="erp-table-empty">暂无近期业务记录</p>';
   }
 
+  function renderResiduals() {
+    const rows = erpWorkspace.residuals || [];
+    const currencies = new Map(snapshots().map(order => [order.job, order.currency]));
+    const totals = {};
+    for (const row of rows) {
+      const code = currencies.get(row.job) || "RMB";
+      totals[code] = (totals[code] || 0) + row.amount;
+    }
+    $("erpResiduals").innerHTML = rows.length && (!workLane || workLane === "财务")
+      ? '<details class="erp-residuals"><summary>' + rows.length + ' 笔容差内尾差 · ' +
+        esc(formatAmounts(totals)) + '　展开核对</summary>' + rows.map(row =>
+          '<button class="erp-text-button" data-job="' + esc(row.job) + '">' +
+          esc([row.job, row.batch, row.kind, money(row.amount, currencies.get(row.job))].join(" · ")) +
+          ' →</button>').join("") + '</details>' : "";
+  }
+
+  $("erpResiduals").addEventListener("click", event => openFromRows(event, "erpResiduals", "回款"));
+
   function renderDashboard() {
     if (!erpWorkspace) return;
     const k = erpWorkspace.kpis;
-    const openEntries = Object.entries(k.open_amounts || {}).filter(([, value]) => Math.abs(Number(value) || 0) > 0.0001);
-    const receivableValue = openEntries.length ? money(openEntries[0][1], openEntries[0][0]) : money(0, "RMB");
-    const receivableSub = openEntries.slice(1).map(([currency, value]) => money(value, currency)).concat("查看应收与现金流").join(" · ");
+    const openEntries = Object.entries(k.open_amounts || {});
+    const unknown = erpWorkspace.finance.rows.filter(row => row.amount == null).length;
+    const receivableValue = unknown && !openEntries.length ? "金额待定" : openEntries.length ? money(openEntries[0][1], openEntries[0][0]) : money(0, "RMB");
+    const receivableSub = unknown ? "另有 " + unknown + " 笔金额待定" : "查看应收与现金流";
     const kpis = [
       ["订单", k.orders, "全部订单", "orders", ""],
       ["待办事项", k.action_count, k.high_action_count + " 项高优先级", "work", k.high_action_count ? "danger" : ""],
       ["待发货", k.pending_ship_orders, "尚未完成出货的订单", "ship", ""],
       ["待验收", k.pending_accept_devices + " 台", "已发货未验收设备", "accept", ""],
-      ["应收", receivableValue, receivableSub, "finance", ""]
+      [unknown ? "已知应收" : "应收", openEntries.length > 1 ? formatAmounts(k.open_amounts) : receivableValue, receivableSub, "finance", ""]
     ];
     $("erpKpis").innerHTML = kpis.map(([label, value, sub, target, tone]) =>
       '<button class="erp-kpi ' + tone + '" data-kpi="' + target + '"><span class="label">' + label +
-      '</span><span class="value">' + esc(value) + '</span><span class="sub">' + esc(sub) + '</span></button>').join("");
+      '</span><span class="value">' + esc(value).replaceAll(" / ", "<br>") + '</span><span class="sub">' + esc(sub) + '</span></button>').join("");
     renderWorkList();
     renderActivity();
   }
 
-  const DETAIL_TABS = ["总览", "设备", "发货", "开票", "回款", "应收", "付款条件", "审计"];
+  const DETAIL_TABS = ["总览", "设备", "发货", "验收", "开票", "回款", "应收", "付款条件", "审计"];
 
-  function detailTable(table, fields, job) {
-    const rows = recordsFor(table, job).filter((row) => !["开票记录", "回款记录"].includes(table) || !isBlankTransaction(table, row));
+  function detailTable(table, fields, job, records = recordsFor(table, job)) {
+    const rows = records.filter((row) => !["开票记录", "回款记录"].includes(table) || !isBlankTransaction(table, row));
     if (!rows.length) return '<div class="erp-empty-state" style="min-height:140px"><b>暂无记录</b></div>';
     return '<div class="erp-detail-table-wrap"><table class="erp-detail-table"><thead><tr>' +
       fields.map(function (field) { return '<th>' + esc(field) + '</th>'; }).join("") +
@@ -336,8 +361,24 @@
         detailTable("设备台账", ["设备型号", "製造番号", "機番", "PO No", "发货批次", "验收状态", "质保开始日", "质保结束日"], job) + '</div>';
     }
     if (selectedDetailTab === "验收") {
-      return '<div class="erp-detail-section"><div class="erp-card-head"><h3>验收记录</h3><button data-erp-open="设备台账">打开设备台账</button></div>' +
-        detailTable("设备台账", ["设备型号", "製造番号", "发货批次", "签收日", "验收状态", "质保开始日", "质保结束日"], job) + '</div>';
+      const devices = recordsFor("设备台账", job);
+      const batches = x.acceptance || [];
+      const showAll = acceptanceFilter === "all" || !batches.length;
+      const batch = batches.find(item => "batch:" + item.batch === acceptanceFilter);
+      const pending = new Set(batches.map(item => item.batch));
+      const visible = showAll ? devices : devices.filter(device =>
+        pending.has(s(device["发货批次"])) && (!batch || batch.batch === s(device["发货批次"])) &&
+        s(device["验收状态"]) !== "已验收" && !s(device["质保开始日"]));
+      const options = [["pending", "待验收 " + x.pending_accept + " 台"], ["all", "全部 " + devices.length + " 台"],
+        ...batches.map(item => ["batch:" + item.batch, item.batch + " · " + item.count + " 台 · " + item.days + " 天"])];
+      const filter = showAll ? "all" : batch ? acceptanceFilter : "pending";
+      return '<div class="erp-detail-section"><div class="erp-card-head"><h3>验收记录</h3>' +
+        (batches.length ? '<select id="erpAcceptanceFilter" aria-label="验收范围">' + options.map(([value, label]) =>
+          '<option value="' + esc(value) + '"' + (filter === value ? " selected" : "") + '>' + esc(label) + '</option>').join("") + '</select>' : "") +
+        '<button data-erp-open="设备台账">打开设备台账</button></div>' +
+        (batches.length ? '<div class="erp-scope">' + batches.map(item =>
+          esc(item.batch + " 批 · " + item.count + " 台 · " + item.date + " 发货 · " + item.days + " 天")).join("　 /　 ") + '</div>' : "") +
+        detailTable("设备台账", ["设备型号", "製造番号", "发货批次", "签收日", "验收状态", "质保开始日", "质保结束日"], job, visible) + '</div>';
     }
     if (selectedDetailTab === "发货") {
       return '<div class="erp-detail-section"><div class="erp-card-head"><h3>发货批次</h3><button data-erp-open="发货批次">打开发货批次</button></div>' +
@@ -354,7 +395,7 @@
     if (selectedDetailTab === "应收") {
       const rows = (erpWorkspace.finance?.rows || []).filter((row) => row.job === job).map((row) =>
         '<tr><td>' + esc(row["款类"] || "—") + '</td><td>' + esc(row["批次"] || "—") + '</td><td>' +
-        esc(row.overdue_adjusted ? row.due_date + " · 手动不逾期" : (row.days == null ? "待确认" : (row.due_date || "—"))) + '</td><td>' + esc(money(row.amount, row.currency)) +
+        esc(row.overdue_adjusted ? row.due_date + " · 手动不逾期" : (row.days == null ? (row.due_date ? "暂定 " + row.due_date : "待确认") : (row.due_date || "—"))) + '</td><td>' + esc(money(row.amount, row.currency)) +
         '</td><td>' + esc(row["未回收原因"] || "—") + '</td></tr>').join("");
       return '<div class="erp-detail-section"><div class="erp-card-head"><h3>应收明细</h3><button data-erp-open="回款记录">打开回款记录</button></div>' +
         (rows ? '<div class="erp-detail-table-wrap"><table class="erp-detail-table"><thead><tr><th>款类</th><th>发货批次</th><th>到期日</th>' +
@@ -435,7 +476,7 @@
       '<button data-erp-open="' + label + '"><span>' + label + '</span><b>' + esc(value) + '</b></button>').join("");
     const tabs = DETAIL_TABS.map((name) =>
       '<button class="erp-detail-tab ' + (selectedDetailTab === name ? "active" : "") + '" data-detail-tab="' +
-      esc(name) + '" aria-pressed="' + (selectedDetailTab === name) + '">' + esc(name) + '</button>').join("");
+      esc(name) + '" aria-pressed="' + (selectedDetailTab === name) + '">' + esc(name) + (name === "验收" ? " · " + x.pending_accept : "") + '</button>').join("");
     const next = nextActions.get(job);
     const nextTab = next && actionTab(next);
     const metrics = [
@@ -492,6 +533,7 @@
     const queue = archiveQueue();
     const job = queue[queue.indexOf(selectedJob) + direction];
     if (!job) return;
+    acceptanceFilter = "pending";
     selectedJob = job;
     renderOrderCenter();
     renderLocation();
@@ -521,8 +563,9 @@
   function openOrder(job, detailTab = "总览", jobs = [job], container = "") {
     if (!snapshots().some((order) => order.job === job)) return;
     if (currentView !== "订单中心" || !selectedJob) {
-      orderOrigin = { view: currentView, jobs: [...new Set(jobs)], scroll: main.scrollTop, job, container };
+      orderOrigin = { view: currentView, jobs: [...new Set(jobs)], scroll: main.scrollTop, innerScroll: $(container)?.scrollTop || 0, job, container };
     }
+    acceptanceFilter = "pending";
     selectedJob = job;
     selectedDetailTab = detailTab;
     window.switchTab("订单中心");
@@ -537,6 +580,7 @@
     navigateView(origin?.view || "订单中心");
     if (origin) {
       main.scrollTop = origin.scroll;
+      if (origin.container) $(origin.container).scrollTop = origin.innerScroll;
       const control = origin.container && Array.from($(origin.container).querySelectorAll("button[data-job]"))
         .find((button) => button.dataset.job === origin.job);
       (control || $("erpLocation").querySelector("strong"))?.focus({ preventScroll: true });
@@ -578,7 +622,7 @@
     for (const record of searchRecords) {
       const key = JSON.stringify([record.job, record.tab]);
       if (record.text.includes(q) && !found.has(key)) found.set(key, record);
-      if (found.size >= 12) break;
+
     }
     return [...found.values()];
   }
@@ -594,17 +638,17 @@
   }
 
   function bucketHtml(bucket, kind) {
-    return '<div class="erp-bucket-row ' + (selectedFinanceBucket === kind + "::" + bucket.bucket ? "active" : "") +
+    return '<button type="button" aria-pressed="' + (selectedFinanceBucket === kind + "::" + bucket.bucket) + '" class="erp-bucket-row ' + (selectedFinanceBucket === kind + "::" + bucket.bucket ? "active" : "") +
       '" data-finance-kind="' + esc(kind) + '" data-finance-bucket="' + esc(bucket.bucket) + '">' +
       '<b>' + esc(bucket.bucket) + '</b><span>' + bucket.count + ' 笔</span><span class="erp-bucket-amounts">' +
       Object.entries(bucket.amounts || {}).map(function (entry) {
         return '<b>' + money(entry[1], entry[0]) + '</b>';
-      }).join("") + '</span></div>';
+      }).join("") + (bucket.count && !Object.keys(bucket.amounts).length ? "金额待定" : "") + '</span></button>';
   }
 
   function filteredFinance(finance, query) {
     const q = s(query).toLowerCase();
-    const matches = (row) => !q || [row.job, row.customer, row["款类"], row["批次"], row["未回收原因"]].join(" ").toLowerCase().includes(q);
+    const matches = (row) => q === "金额待定" ? row.amount == null : !q || [row.job, row.customer, row["款类"], row["批次"], row["未回收原因"]].join(" ").toLowerCase().includes(q);
     const amounts = (rows) => {
       const totals = {};
       for (const row of rows) {
@@ -644,28 +688,51 @@
       return x.bucket === "0-7天" || x.bucket === "8-30天";
     }));
     const confirm = (finance.aging || []).find(function (x) { return x.bucket === "待确认"; });
+    const unknown = finance.rows.filter(row => row.amount == null);
+    const known = finance.rows.length - unknown.length;
+    const scope = query ? "关键词匹配" : "全库";
+    const missing = unknown.length ? "另有 " + unknown.length + " 笔金额待定" : "金额已确定";
+    $("erpFinanceDate").textContent = tr("数据日期") + "　" + erpWorkspace.as_of;
     const kpis = [
-      ["应收总额", formatAmounts(finance.open_amounts), query ? "当前关键词筛选结果（分组仅下钻明细）" : "全库未回收（分组仅下钻明细）"],
-      ["已逾期", formatAmounts(finance.overdue_amounts), "优先跟进"],
-      ["30天内预计回款", formatAmounts(due30), "未来现金流"],
+      ["已知应收金额", known ? formatAmounts(finance.open_amounts) : unknown.length ? "金额待定" : "无记录",
+        scope + " · " + (finance.rows.length ? missing : "无匹配")],
+      ["已逾期", known ? formatAmounts(finance.overdue_amounts) : "—", known ? "优先跟进" : "暂无可计算金额"],
+      ["30天内预计回款", known ? formatAmounts(due30) : "—", known ? "未来现金流" : "暂无可计算金额"],
       ["待确认", (confirm?.count || 0) + " 笔", "金额、日期或付款条件待确认"],
-      ["应收明细", (finance.rows || []).length + " 笔", "按 JOB / 款类下钻"]
+      ["应收明细", finance.rows.length + " 笔", "选择分组查看明细"]
     ];
-    $("erpFinanceKpis").innerHTML = kpis.map(function (x, i) {
-      return '<div class="erp-kpi ' + (i === 1 && Object.values(finance.overdue_amounts || {}).some(Number) ? "danger" : "") +
-        '"><div class="label">' + x[0] + '</div><div class="value">' + x[1] + '</div><div class="sub">' + x[2] + '</div></div>';
+    $("erpFinanceKpis").innerHTML = kpis.map(([label, value, sub], i) => {
+      const danger = i === 1 && Object.values(finance.overdue_amounts || {}).some(Number);
+      return '<div class="erp-kpi' + (danger ? ' danger' : '') + '"><div class="label">' + esc(label) +
+        '</div><div class="value">' + esc(value).replaceAll(" / ", "<br>") + '</div><div class="sub">' + esc(sub) + '</div></div>';
     }).join("");
     $("erpAging").innerHTML = (finance.aging || []).map(function (x) { return bucketHtml(x, "aging"); }).join("");
     $("erpForecast").innerHTML = (finance.forecast || []).map(function (x) { return bucketHtml(x, "forecast"); }).join("");
     const rows = financeRowsForView(finance);
+    const [kind, name] = selectedFinanceBucket.split("::");
+    const bucket = finance[kind]?.find(item => item.bucket === name);
+    const notices = [];
+    if (unknown.length) {
+      notices.push('<div class="erp-scope">' + esc(unknown.length === 1 ?
+        unknown[0].job + " · " + unknown[0]["未回收原因"] : unknown.length + " 笔金额待定") +
+        '，未计入金额合计。<button id="erpUnknown">查看待定款项</button></div>');
+    }
+    if (bucket) {
+      const amount = Object.keys(bucket.amounts).length ? formatAmounts(bucket.amounts) : rows.length ? "金额待定" : "—";
+      notices.push('<div class="erp-scope"><b>' + esc(name) + '</b> · ' + rows.length + ' 笔 · 已知金额 ' +
+        esc(amount) + '<button id="erpJump">查看明细 ↓</button></div>');
+    }
+    $("erpFinanceScope").innerHTML = notices.join("");
+    $("erpFinanceCount").textContent = (name || "全部") + " · " + rows.length + " 笔";
     $("erpFinanceRows").innerHTML = rows.length ? rows.map(function (row) {
       const overdue = Number(row.days) < 0;
       return '<div class="erp-finance-row" data-job="' + esc(row.job) + '">' +
         '<button class="erp-text-button erp-job" data-job="' + esc(row.job) + '">' + esc(row.job) + '</button><span>' + esc(row.customer) + '</span><span>' + esc(row["款类"] || "—") +
         '</span><span>' + esc(row["批次"] || "—") + '</span><span class="amount">' + money(row.amount, row.currency) +
-        '</span><span class="' + (overdue ? "overdue" : "") + '">' + esc(row.due_date || "待确认") +
+        '</span><span class="' + (overdue ? "overdue" : "") + '">' + esc((row.days === null && row.due_date && !row.overdue_adjusted ? "暂定 " : "") + (row.due_date || "待确认")) +
         (row.overdue_adjusted ? ' · <span title="' + esc(row["未回收原因"]) + '">手动不逾期</span>' :
-          row.days === null ? "" : " · " + (row.days < 0 ? "逾期" + Math.abs(row.days) + "天" : row.days + "天")) +
+          row.days === null ? '<small>' + esc(row["未回收原因"]) + '</small>' +
+            (row.amount == null ? '<button class="erp-text-button" data-terms="' + esc(row.job) + '">查看付款条件 →</button>' : "") : " · " + (row.days < 0 ? "逾期" + Math.abs(row.days) + "天" : row.days + "天")) +
         '</span></div>';
     }).join("") : '<div class="erp-empty-state" style="min-height:160px"><b>当前筛选没有应收明细</b></div>';
   }
@@ -1140,11 +1207,32 @@
       if (!row) return;
       const key = row.dataset.financeKind + "::" + row.dataset.financeBucket;
       selectedFinanceBucket = selectedFinanceBucket === key ? "" : key;
+      const index = Array.from($(id).children).indexOf(row);
       renderFinance();
+      $(id).children[index]?.focus({preventScroll:true});
+      $("erpFinanceRows").scrollTop = 0;
     });
   });
+  $("erpFinanceClear").addEventListener("click", () => {
+    selectedFinanceBucket = "";
+    $("erpFinanceFilter").value = "";
+    renderFinance();
+    $("erpFinanceFilter").focus();
+  });
+  $("erpFinanceScope").addEventListener("click", event => {
+    if (event.target.id === "erpUnknown") {
+      selectedFinanceBucket = "aging::待确认";
+      $("erpFinanceFilter").value = "金额待定";
+      renderFinance();
+    } else if (event.target.id !== "erpJump") return;
+    $("erpFinanceRows").scrollTop = 0;
+    $("erpFinanceRows").closest("section").scrollIntoView({block: "start"});
+    $("erpFinanceRows").focus({preventScroll: true});
+  });
   $("erpFinanceFilter").addEventListener("input", renderFinance);
-  $("erpFinanceRows").addEventListener("click", (event) => openFromRows(event, "erpFinanceRows", "应收"));
+  $("erpFinanceRows").addEventListener("click", event => {
+    openFromRows(event, "erpFinanceRows", event.target.closest("[data-terms]") ? "付款条件" : "应收");
+  });
 
   $("erpAddCustomer").addEventListener("click", function () { saveMaster("customer", {}); });
   $("erpAddContact").addEventListener("click", function () { saveMaster("contact", {}); });
@@ -1176,6 +1264,12 @@
 
   $("erpOrderRows").addEventListener("click", (event) => openFromRows(event, "erpOrderRows"));
   $("erpActivityList").addEventListener("click", (event) => openFromRows(event, "erpActivityList"));
+  $("erpOrderDetail").addEventListener("change", event => {
+    if (event.target.id !== "erpAcceptanceFilter") return;
+    acceptanceFilter = event.target.value;
+    renderOrderDetail(selectedJob);
+    $("erpAcceptanceFilter")?.focus({ preventScroll: true });
+  });
   $("erpOrderDetail").addEventListener("click", (event) => {
     const tab = event.target.closest("[data-detail-tab]");
     if (tab) {
@@ -1206,7 +1300,7 @@
   }
 
   function selectSearchItem(index) {
-    const options = Array.from(searchBox.querySelectorAll("[data-job]"));
+    const options = Array.from(searchBox.querySelectorAll('[role="option"]:not([hidden])'));
     if (!options.length) return;
     searchSelection = (index + options.length) % options.length;
     options.forEach((item, i) => item.setAttribute("aria-selected", i === searchSelection));
@@ -1214,15 +1308,27 @@
     options[searchSelection].scrollIntoView({ block: "nearest" });
   }
 
-  function paintSearch() {
+  function paintSearch(expanded = false) {
     const query = searchInput.value.trim();
     if (!query) { closeSearch(); return; }
     const rows = globalMatches(query);
-    searchBox.innerHTML = rows.length ? rows.map(({ job, tab, order, label }, i) =>
+    const shown = expanded === true ? rows : rows.slice(0, 12);
+    searchBox.innerHTML = shown.length ? shown.map(({ job, tab, order, label }, i) =>
       '<div id="erpResult' + i + '" class="erp-search-item" role="option" data-job="' + esc(job) + '" data-archive-tab="' +
       esc(tab) + '"><span class="erp-search-kind">' + (tab === "总览" ? "订单" : tab) + '</span><span><b>' + esc(job) + '</b> · ' +
       esc(order.customer) + '<small>' + esc(label || order.stage) + '</small></span></div>').join("") :
       '<div class="erp-search-item">没有匹配结果</div>';
+    if (shown.length < rows.length) {
+      searchBox.insertAdjacentHTML("beforeend", '<div id="erpSearchMore" class="erp-search-more" role="option" data-more>' +
+        '<span>已显示 ' + shown.length + ' / ' + rows.length + ' 项</span><b>查看全部匹配 →</b></div>');
+    }
+    if (expanded === true) {
+      const filters = ["", ...new Set(rows.map(row => row.tab))];
+      searchBox.insertAdjacentHTML("afterbegin", '<div class="erp-search-tabs">' +
+        filters.map(tab => '<button type="button" data-search-tab="' + esc(tab) + '" aria-pressed="' +
+          (!tab) + '">' + esc(tab === "总览" ? "订单" : tab || "全部") + '</button>').join("") + '</div>');
+    }
+    searchBox.scrollTop = 0;
     searchBox.classList.remove("hidden");
     searchInput.setAttribute("aria-expanded", "true");
     searchInput.removeAttribute("aria-activedescendant");
@@ -1231,7 +1337,12 @@
 
   function openSearchResult(node) {
     if (!node) return;
-    const jobs = Array.from(searchBox.querySelectorAll("[data-job]"), (item) => item.dataset.job);
+    if (node.hasAttribute("data-more")) {
+      paintSearch(true);
+      selectSearchItem(12);
+      return;
+    }
+    const jobs = Array.from(searchBox.querySelectorAll("[data-job]:not([hidden])"), (item) => item.dataset.job);
     closeSearch();
     searchInput.value = "";
     openOrder(node.dataset.job, node.dataset.archiveTab, jobs);
@@ -1250,11 +1361,23 @@
     }
     if (event.key === "Enter" && !searchBox.classList.contains("hidden")) {
       event.preventDefault();
-      openSearchResult(searchBox.querySelectorAll("[data-job]")[Math.max(0, searchSelection)]);
+      openSearchResult(searchBox.querySelectorAll('[role="option"]:not([hidden])')[Math.max(0, searchSelection)]);
     }
   });
   searchBox.addEventListener("mousedown", (event) => event.preventDefault());
-  searchBox.addEventListener("click", (event) => openSearchResult(event.target.closest("[data-job]")));
+  searchBox.addEventListener("click", event => {
+    const filter = event.target.closest("[data-search-tab]");
+    if (!filter) return openSearchResult(event.target.closest('[role="option"]'));
+    const tab = filter.dataset.searchTab;
+    for (const item of searchBox.querySelectorAll("[data-job]")) {
+      item.hidden = !!tab && item.dataset.archiveTab !== tab;
+    }
+    for (const button of searchBox.querySelectorAll("[data-search-tab]")) {
+      button.setAttribute("aria-pressed", button === filter);
+    }
+    selectSearchItem(0);
+    searchBox.scrollTop = 0;
+  });
   document.addEventListener("mousedown", (event) => {
     if (!event.target.closest(".erp-global-search")) closeSearch();
   });

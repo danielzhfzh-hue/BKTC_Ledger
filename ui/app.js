@@ -2727,41 +2727,98 @@ window.openSettingsView = () => {
   $("setOperatorName").value = state.operatorName || "";
 };
 
+const updateButton = $("btnDownloadUpdate");
+const progressBar = $("downloadProgress");
+const updateInfo = $("updateInfo");
+let updateBusy = false;
+function updateLocked(busy) {
+  updateBusy = busy;
+  updateButton.disabled = $("btnCheckUpdate").disabled = busy;
+}
 $("btnCheckUpdate").addEventListener("click", async () => {
-  $("updateInfo").textContent = "检查中…";
-  $("btnDownloadUpdate").classList.add("hidden");
+  if (updateBusy) return;
+  updateLocked(true);
+  updateInfo.textContent = "正在检查版本…";
+  progressBar.hidden = true;
+  updateButton.classList.add("hidden");
   try {
-    const u = await call("check_update");
-    state.update = u;
+    const u = state.update = await call("check_update");
     if (u.current) { state.version = u.current; $("setVersion").textContent = "v" + u.current; }
-    if (u.error) { $("updateInfo").textContent = u.error; return; }
-    if (u.has_update) {
-      $("updateInfo").innerHTML = `最新 <b>v${u.latest}</b>（当前 v${u.current}）`;
-      $("btnDownloadUpdate").classList.toggle("hidden", !u.asset_url);
-    } else {
-      $("updateInfo").textContent = `已是最新（v${u.current}）`;
-    }
-  } catch (e) { $("updateInfo").textContent = String(e); }
+    updateInfo.textContent = u.error || (u.has_update ? "可更新至 v" + u.latest + " · " + (u.notes || "") : "已是最新版本");
+    updateButton.textContent = "下载更新";
+    updateButton.classList.toggle("hidden", !u.has_update || !u.asset_url);
+  } catch (e) { updateInfo.textContent = String(e); }
+  finally { updateLocked(false); }
 });
 
-$("btnDownloadUpdate").addEventListener("click", async () => {
+function offerRestart() {
   const u = state.update;
-  if (!u || !u.asset_url) {
-    toast("未找到下载资产，打开发布页", "error");
-    if (u && u.release_url) await call("open_path", u.release_url);
+  if (state._saving || state.dirty || state.quoteDirty) {
+    toast("更新已就绪，请先保存订单和报价单，再点击重启安装", "error");
     return;
   }
-  if (state._saving || state.dirty || state.quoteDirty) {
-    return toast("请先保存当前订单和报价单修改，再安装更新", "error");
+  $("restartVersion").textContent = "v" + u.latest + " 已下载并校验通过";
+  $("restartPrompt").showModal();
+}
+updateButton.addEventListener("click", async () => {
+  const u = state.update;
+  if (!u?.asset_url || updateBusy) return;
+  if (u.ready) return offerRestart();
+  updateLocked(true);
+  updateButton.textContent = "下载中…";
+  progressBar.hidden = false;
+  progressBar.removeAttribute("value");
+  updateInfo.textContent = "正在连接更新服务器…";
+  let active = true;
+  const mb = n => (n / 1048576).toFixed(1);
+  async function poll() {
+    try {
+      const p = await call("update_progress");
+      if (!active) return;
+      if (p.size) {
+        progressBar.value = p.received / p.size;
+        updateInfo.textContent = p.received === p.size ? "正在校验更新包…" :
+          "下载 " + Math.floor(progressBar.value * 100) + "% · " + mb(p.received) + " / " + mb(p.size) + " MB";
+      }
+    } catch (_) {}
+    if (active) setTimeout(poll, 300);
   }
+  setTimeout(() => { if (active) poll(); }, 300);
   try {
-    document.body.inert = true;
-    setStatus("正在校验并准备更新…");
-    await call("install_update", u.asset_url, u.checksum_url, u.asset_name, u.latest);
-    setStatus("更新包已验证，程序即将关闭并安装新版本…");
-  } catch (e) { document.body.inert = false; setStatus(String(e), "error"); toast(String(e), "error"); }
+    const size = await call("download_update", u.latest);
+    active = false;
+    u.ready = true;
+    progressBar.value = 1;
+    updateInfo.textContent = "v" + u.latest + " 已就绪 · " + mb(size) + " MB · 校验通过";
+    updateButton.textContent = "重启安装";
+    offerRestart();
+  } catch (e) {
+    active = false;
+    progressBar.hidden = true;
+    updateInfo.textContent = "下载失败 · " + String(e);
+    updateButton.textContent = "重新下载";
+  } finally { updateLocked(false); }
 });
-
+$("restartNow").onclick = async () => {
+  $("restartPrompt").close();
+  if (updateBusy || state.dirty || state.quoteDirty || state._saving) return;
+  const u = state.update;
+  updateLocked(true);
+  document.body.inert = true;
+  updateInfo.textContent = "正在备份数据库并准备重启，请稍候…";
+  try {
+    await call("install_update", u.asset_url, u.checksum_url, u.asset_name, u.latest, true);
+    updateInfo.textContent = "即将关闭并自动重启…";
+  } catch (e) {
+    document.body.inert = false;
+    updateLocked(false);
+    u.ready = false;
+    updateButton.textContent = "重新下载";
+    progressBar.hidden = true;
+    updateInfo.textContent = "安装准备失败，请重新检查更新 · " + String(e);
+    toast(String(e), "error");
+  }
+};
 async function showUpdateResult() {
   try {
     const result = await call("get_update_result");

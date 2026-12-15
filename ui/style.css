@@ -1119,3 +1119,9 @@ main { scrollbar-gutter: stable; }
   .tail-content :is(th,td) { padding: 8px 5px; }
 }
 #quickSave.pending-save { background:#fff1d6; color:#914400; border-color:#dfae60; }
+#downloadProgress:not([hidden]) { display:block; width:100%; margin-top:8px; height:10px; accent-color:#176c59; }
+#restartPrompt { max-width:420px; border:1px solid #d7e1da; border-radius:14px; padding:24px; color:#20322b; }
+#restartPrompt::backdrop { background:#112d2666; }
+#restartPrompt h2 { margin:0; font-size:19px; }
+#restartPrompt p { line-height:1.65; }
+#restartPrompt form { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; }

@@ -290,15 +290,31 @@ def apply_update(state, *, wait_for_exit=_wait_for_exit, launch=subprocess.Popen
     if not os.path.isdir(target) or not os.path.isdir(stage):
         raise FileNotFoundError("升级目录不完整，原程序未更改")
 
+    single = state.get("single_exe")
+    live = target
+    if single:
+        live = os.path.join(target, state["executable_relative"])
+        stage = os.path.join(stage, "BKTC_Ledger.exe")
+        previous = live + ".previous-" + state["version"]
+        if not os.path.isfile(stage) or os.path.exists(previous):
+            raise RuntimeError("更新文件缺失或已有待恢复的旧程序，请检查程序目录")
+        snapshot_sqlite(state["database_path"], state["database_backup"])
     if state.get("preserve_local"):
         preserve_local_files(target, stage, state)
     process = None
     moved_old = False
     new_installed = False
     try:
-        os.replace(target, previous)
+        for attempt in range(61):
+            try:
+                os.replace(live, previous)
+                break
+            except PermissionError:
+                if not single or attempt == 60:
+                    raise
+                time.sleep(.25)
         moved_old = True
-        os.replace(stage, target)
+        os.replace(stage, live)
         new_installed = True
         executable = os.path.join(target, state["executable_relative"])
         marker_path = state["health_marker"]
@@ -334,16 +350,16 @@ def apply_update(state, *, wait_for_exit=_wait_for_exit, launch=subprocess.Popen
     except Exception as exc:
         _stop_process(process)
         try:
-            if new_installed and os.path.lexists(target):
-                _remove_path(target)
+            if new_installed and os.path.lexists(live):
+                _remove_path(live)
             if moved_old and os.path.lexists(previous):
-                os.replace(previous, target)
+                os.replace(previous, live)
             if (moved_old and state.get("database_backup")
                     and os.path.isfile(state["database_backup"])):
                 restore_sqlite(state["database_backup"], state["database_path"])
             xlsx_backup = state.get("xlsx_backup")
             xlsx_path = state.get("xlsx_path")
-            if moved_old and xlsx_path:
+            if moved_old and not single and xlsx_path:
                 if xlsx_backup and os.path.isfile(xlsx_backup):
                     os.makedirs(os.path.dirname(os.path.abspath(xlsx_path)), exist_ok=True)
                     shutil.copy2(xlsx_backup, xlsx_path)
@@ -373,6 +389,11 @@ def run_helper(state_path):
     with open(state_path, encoding="utf-8") as source:
         state = json.load(source)
     try:
+        if os.name == "nt":
+            os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+            _write_json(os.path.join(os.path.dirname(state["result_path"]), "helper_cleanup.json"),
+                        {"root": os.path.dirname(os.path.abspath(state_path)),
+                         "exe": state["executable_relative"]})
         result = apply_update(state)
         _schedule_helper_cleanup(os.path.dirname(os.path.abspath(state_path)))
         return 0 if result.get("ok") else 1
@@ -392,13 +413,8 @@ def _schedule_helper_cleanup(helper_root):
             or not os.path.basename(helper_root).startswith("bktc-ledger-updater-")):
         return
     if os.name == "nt":
-        command = f'timeout /t 3 /nobreak >nul & rmdir /s /q "{helper_root}"'
-        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
-        ) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.Popen(["cmd.exe", "/c", command], creationflags=flags,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
+        # The restarted client removes the helper after its bootloader exits.
+        return
     else:
         subprocess.Popen(
             ["/bin/sh", "-c", 'sleep 3; rm -rf -- "$1"', "bktc-update-cleanup", helper_root],
@@ -470,4 +486,24 @@ def finish_cleanup(config_directory, target):
             _remove_path(previous)
         journal.unlink()
     except (OSError, ValueError, KeyError):
+        pass
+
+def cleanup_windows_helper(directory):
+    """Only remove our known files. A locked helper is retried on next startup."""
+    journal = Path(directory) / "helper_cleanup.json"
+    try:
+        record = json.loads(journal.read_text(encoding="utf-8"))
+        root = Path(record["root"]).resolve()
+        exe = record["exe"]
+        if (root.parent != Path(tempfile.gettempdir()).resolve()
+                or not root.name.startswith("bktc-ledger-updater-")
+                or Path(exe).name != exe or not exe.lower().endswith(".exe")
+                or (root / "BKTC_Ledger").resolve().parent != root):
+            return
+        (root / "BKTC_Ledger" / exe).unlink(missing_ok=True)
+        (root / "BKTC_Ledger").rmdir()
+        (root / "update_state.json").unlink(missing_ok=True)
+        root.rmdir()
+        journal.unlink()
+    except (OSError, KeyError, ValueError, TypeError):
         pass

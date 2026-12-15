@@ -16,7 +16,7 @@ import updater
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', type=Path); parser.add_argument('--version', required=True)
-    parser.add_argument('--key', required=True, choices=['macOS-arm64', 'macOS-x86_64', 'Windows-x86_64', 'Windows-arm64'])
+    parser.add_argument('--key', required=True, choices=['macOS-arm64', 'Windows-x86_64'])
     parser.add_argument('--notes', default='')
     parser.add_argument('--signing-key', type=Path, default=Path.home()/'.config/BKTC_Ledger/publishing/release-signing.pem')
     parser.add_argument('--ssh-key', default=str(Path.home()/'.ssh/ledger_updates_vps'))

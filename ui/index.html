@@ -446,8 +446,8 @@
                 <span class="muted">与数据库同目录、同文件名，仅扩展名为 .xlsx</span></td>
               <td><span class="muted">无需关联 XLSX</span></td></tr>
           <tr><td>当前版本</td>
-              <td><span id="setVersion">v?</span>　<span id="updateInfo" class="muted"></span></td>
-              <td><button id="btnCheckUpdate">检查更新</button>　<button id="btnDownloadUpdate" class="primary hidden">下载并安装</button></td></tr>
+              <td><span id="setVersion">v?</span>　<span id="updateInfo" role="status" class="muted"></span><progress id="downloadProgress" aria-label="更新下载进度" hidden max="1"></progress></td>
+              <td><button id="btnCheckUpdate">检查更新</button>　<button id="btnDownloadUpdate" class="primary hidden">下载更新</button></td></tr>
           <tr><td>Excel 往返编辑</td><td>先导出可编辑工作簿，外部修改后预览差异，再确认导入。生成的展示台账不是导入模板。</td>
               <td><button id="btnEditableExport">导出可编辑 Excel</button><button id="btnEditableImport">导入变更…</button></td></tr>
         </tbody>
@@ -474,6 +474,12 @@
   <div id="colfiltList" class="colfilt-list"></div>
 </div>
 
+<dialog id="restartPrompt" aria-labelledby="restartVersion">
+  <h2 id="restartVersion"></h2>
+  <p>现在重启 Ledger 并安装更新吗？安装前会备份数据库。</p>
+  <p class="muted">请先关闭其他使用同一数据库的程序。选择稍后，仍可在本次运行期间从设置重启安装。</p>
+  <form method="dialog"><button autofocus>稍后</button><button type="button" class="primary" id="restartNow">立即重启安装</button></form>
+</dialog>
 <div id="splitModal" class="modal hidden">
   <div class="modal-card">
     <div class="modal-head"><span id="splitTitle"></span><button id="splitClose" title="关闭">✕</button></div>

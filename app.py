@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-__version__ = "1.15.10"
+__version__ = "1.15.11"
 APP_DISPLAY_NAME = "上海康肯销售订单管理系统"
 REPO = "danielzhfzh-hue/BKTC_Ledger"
 CANONICAL_PROJECT_ROOT = "/Users/danielzhu/projects/订单整理/BKTC_Ledger"
@@ -435,6 +435,9 @@ class Api:
         self.application_dir = os.path.abspath(application_dir) if application_dir else None
         self.operator_name = str(operator_name or getpass.getuser()).strip() or "unknown"
         self._editable_import = None
+        self._download_lock = threading.Lock()
+        self._update_progress = {}
+        self._ready_package = None
         self.update_health_marker = update_health_marker
         self.update_result_file = update_result_file
         self._set_data_path(data_path)
@@ -942,18 +945,48 @@ class Api:
             return {"current": __version__, "has_update": False,
                     "error": f"无法检查 VPS 更新（连接或签名校验失败）：{exc}"}
 
-    @staticmethod
-    def _download_update_file(url, path, limit):
+    def update_progress(self):
+        return self._update_progress
+
+    def download_update(self, version):
+        if not self._download_lock.acquire(False):
+            raise RuntimeError("已有更新任务正在运行")
+        try:
+            self._update_progress = {}
+            asset = update_feed.latest_asset()
+            if not asset or asset["version"] != version or update_feed.version_tuple(version) <= update_feed.version_tuple(__version__):
+                raise ValueError("版本已变化，请重新检查更新")
+            if self._ready_package and self._ready_package[0] == asset:
+                return asset["size"]
+            temp = tempfile.TemporaryDirectory(prefix="ledger-download-")
+            archive = Path(temp.name) / asset["name"]
+            try:
+                self._download_update_file(asset["url"], archive, asset["size"])
+                if archive.stat().st_size != asset["size"]:
+                    raise ValueError("下载不完整，请重试")
+                updater.verify_sha256(archive, asset["sha256"])
+            except Exception:
+                temp.cleanup()
+                raise
+            if self._ready_package:
+                self._ready_package[1].cleanup()
+            self._ready_package = (asset, temp)
+            return asset["size"]
+        finally:
+            self._download_lock.release()
+
+    def _download_update_file(self, url, path, limit):
         total = 0
         with update_feed.open_url(url, timeout=180) as response, open(path, "wb") as output:
             while True:
-                chunk = response.read(1024 * 1024)
+                chunk = response.read(128 * 1024)
                 if not chunk:
                     break
                 total += len(chunk)
                 if total > limit:
                     raise ValueError("更新文件超过大小限制")
                 output.write(chunk)
+                self._update_progress = {"received": total, "size": limit}
 
     def _install_locations(self):
         if not IS_FROZEN:
@@ -980,14 +1013,17 @@ class Api:
             raise RuntimeError("更新包中未找到 BKTC_Ledger.app")
         return str(matches[0])
 
-    @staticmethod
-    def _copy_windows_helper(target_dir, helper_dir):
-        shutil.copytree(
-            target_dir, helper_dir,
-            ignore=shutil.ignore_patterns("data", "备份", "搬入依頼书"),
-        )
+    def install_update(self, asset_url, checksum_url, asset_name, version, prepared=False):
+        if not self._download_lock.acquire(False):
+            raise RuntimeError("已有更新任务正在运行")
+        try:
+            result = self._install_update(asset_url, asset_name, version, prepared)
+        except Exception:
+            self._download_lock.release()
+            raise
+        return result
 
-    def install_update(self, asset_url, checksum_url, asset_name, version):
+    def _install_update(self, asset_url, asset_name, version, prepared):
         """Verify, stage and hand off to an isolated helper for atomic swap/rollback."""
         target_dir, executable_relative, platform_name = self._install_locations()
         asset = update_feed.latest_asset()
@@ -998,7 +1034,8 @@ class Api:
         if not os.path.isfile(self.database_path):
             raise RuntimeError(f"找不到当前数据库，已取消更新：{self.database_path}")
 
-        install_parent = os.path.dirname(target_dir)
+        single = platform_name == "Windows"
+        install_parent = target_dir if single else os.path.dirname(target_dir)
         result_root = os.path.dirname(os.path.abspath(self.config_path or _default_config_path()))
         os.makedirs(result_root, exist_ok=True)
         result_path = os.path.join(result_root, "last_update_result.json")
@@ -1007,7 +1044,12 @@ class Api:
         helper_root = None
         try:
             archive = os.path.join(update_root, asset_name)
-            self._download_update_file(asset_url, archive, asset["size"])
+            if prepared:
+                if not self._ready_package or self._ready_package[0] != asset:
+                    raise ValueError("更新包已变化，请重新下载")
+                shutil.copyfile(Path(self._ready_package[1].name) / asset_name, archive)
+            else:
+                self._download_update_file(asset_url, archive, asset["size"])
             if os.path.getsize(archive) != asset["size"]:
                 raise ValueError("更新包下载不完整")
             updater.verify_sha256(archive, asset["sha256"])
@@ -1059,7 +1101,8 @@ class Api:
             helper_root = tempfile.mkdtemp(prefix="bktc-ledger-updater-")
             if platform_name == "Windows":
                 helper_app = os.path.join(helper_root, "BKTC_Ledger")
-                self._copy_windows_helper(target_dir, helper_app)
+                os.makedirs(helper_app)
+                shutil.copy2(sys.executable, helper_app)
                 helper_executable = os.path.join(
                     helper_app, os.path.basename(sys.executable)
                 )
@@ -1077,7 +1120,7 @@ class Api:
                 "xlsx_path": self.xlsx_path, "xlsx_backup": xlsx_backup,
                 "xlsx_existed": xlsx_existed, "version": version,
                 "temporary_dir": update_root, "stage_parent": stage_root,
-                "preserve_local": True, "backup_dir": backup_dir,
+                "single_exe": single, "preserve_local": not single, "backup_dir": backup_dir,
             }
             with open(state_path, "w", encoding="utf-8") as state_file:
                 json.dump(state, state_file, ensure_ascii=False)
@@ -1086,7 +1129,8 @@ class Api:
                 flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
                     subprocess, "CREATE_NEW_PROCESS_GROUP", 0
                 )
-                subprocess.Popen(command, cwd=helper_root, creationflags=flags)
+                subprocess.Popen(command, cwd=helper_root, creationflags=flags,
+                                 env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
             else:
                 subprocess.Popen(command, cwd=helper_root, start_new_session=True)
             threading.Timer(1.0, self._close_for_update).start()
@@ -1146,6 +1190,10 @@ def main():
             (str(parent) for parent in executable.parents if parent.name.endswith(".app")), "")
         if target:
             updater.finish_cleanup(os.path.dirname(config_path), target)
+            if os.name == "nt":
+                cleanup = threading.Timer(12, updater.cleanup_windows_helper, [os.path.dirname(config_path)])
+                cleanup.daemon = True
+                cleanup.start()
 
     explicit_data_path = (
         args.database or args.store or os.environ.get("BKTC_DATABASE")

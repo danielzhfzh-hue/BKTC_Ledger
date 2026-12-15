@@ -19,6 +19,7 @@
 """
 from decimal import Decimal, ROUND_HALF_UP
 import json
+import residuals as tails
 import os
 import re
 from collections import Counter
@@ -720,6 +721,8 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
     tol = rules['金额容差']
     days = rules['临近天数']
     today = datetime.strptime(str(as_of)[:10], "%Y-%m-%d") if as_of is not None else datetime.now()
+    orders = {s(x['JOB No']): x for x in contracts}
+    active = tails.current(rules.get(tails.HISTORY, []))
     overrides = {}
     entries = rules.get(AR_OVERRIDES)
     if isinstance(entries, list):
@@ -870,6 +873,7 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                     continue
                 key = (batch, t)
                 a = agg.setdefault(key, {'应收': 0.0, '已开': 0.0, '已回': 0.0,
+                                         'invoice_ids': set(), 'payment_ids': set(), 'allocated': False,
                                          'inv_dates': [], 'dues': [], 'inv_bad': False})
                 recv = price * 1.13 * rt
                 a['应收'] += recv
@@ -878,6 +882,9 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                     matched_invoices = matching_records(full_invs, ser, batch)
                 for inv in matched_invoices:
                     rid = s(inv['记录ID'])
+                    a['invoice_ids'].add(rid)
+                    if len(batches_set(inv['覆盖批次'])) > 1 or (s(inv['款类']) == '全额' and rt != 1):
+                        a['allocated'] = True
                     if s(inv['款类']) == '全额':
                         tp = full_inv_price.get(rid, 0.0)
                         a['已开'] += ((num(inv['含税金额']) or 0) * price / tp * rt
@@ -891,6 +898,9 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                         a['inv_bad'] = True
                 for pay in matching_records(pay_by_t[t], ser, batch):
                     rid = s(pay['记录ID'])
+                    a['payment_ids'].add(rid)
+                    if len(batches_set(pay['覆盖批次'])) > 1:
+                        a['allocated'] = True
                     tp = pay_price[t].get(rid, 0.0)
                     a['已回'] += (num(pay['含税金额']) or 0) * price / tp if tp else 0.0
 
@@ -904,10 +914,28 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
         for (batch, t), a in sorted(agg.items(),
                                     key=lambda kv: (cust[job], job, natural_batch_key(kv[0][0]),
                                                     CANON.get(kv[0][1], 99))):
-            unpaid = settlement_amount(max(0.0, a['应收'] - a['已回']))
-            if within_tolerance(job, batch, t, unpaid) or batch in skip_batches:
-                continue
-            uninv = settlement_amount(max(0.0, a['应收'] - a['已开']))
+            order = orders[job]
+            currency = s(order.get("币种")) or "RMB"
+            tail = tails.reconcile(job, s(order.get("记录ID")), currency, batch, t,
+                                   a, rules, active, today.date())
+            # A partial invoice must not remove the remaining unbilled instalment.
+            received = a['应收']
+            if a['invoice_ids'] and not a['inv_bad'] and not a['allocated']:
+                difference = tails.cents(a['已开']) - tails.cents(received)
+                if abs(difference) <= tails.limits(rules, currency)[0]:
+                    received = a['已开']
+            if tail:
+                if residuals is not None:
+                    residuals.append(tail)
+                if tail["status"] == "核销":
+                    continue
+                received = tail["billed"] / 100
+                unpaid = tail["amount"]
+            else:
+                unpaid = settlement_amount(max(0.0, received - a['已回']))
+                if within_tolerance(job, batch, t, unpaid) or (batch in skip_batches and received <= a["应收"]):
+                    continue
+            uninv = settlement_amount(max(0.0, received - a['已开']))
             due = max((d for d in a['dues'] if d), default=None)
             inv_date = max((d for d in a['inv_dates'] if d), default=None)
             term = term_by_kind.get(t)
@@ -935,7 +963,9 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                 reasons.append('质保未到期')
             pend = (('未验收' in reasons) and rules['未验收待确认']) or \
                    (a['inv_bad'] and rules['发票异常待确认']) or due is None
-            if warranty_missing:
+            if tail:
+                reasons.append("尾差" + tail["status"] + (" · 复核 " + tail["review"] if tail["review"] else ""))
+            if warranty_missing or tail:
                 pend = True
             if pend and '待确认' not in reasons:
                 reasons.append('待确认')
@@ -974,7 +1004,7 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                          '预定回收日期': fmt_date(due) if due else '',
                          '未回收金额': round(unpaid, 2),
                          '未回收原因': '；'.join(reasons),
-                         'recv': a['应收'], 'unacc': 1 if '未验收' in reasons else 0,
+                         'recv': received, 'tail': tail, 'unacc': 1 if '未验收' in reasons else 0,
                          'warn_exempt': 1 if pend else 0, 'override_cents': override_cents,
                          'static': False, 'raw_batch': batch,
                          'inv_dt': inv_date, 'due_dt': due,
@@ -1043,12 +1073,15 @@ def build_unpaid_sheet(wb, contracts, terms, shipments, invoices, payments, devi
                       f'IF($G{r}="","④待确认",'
                       f'IF($G{r}<TODAY(),"①已逾期",'
                       f'IF($G{r}<=TODAY()+{days},"②临近","③未到期"))))))')
+            if row.get("tail"):
+                warn_f = f'=IF($H{r}<=0,"已回清","④待确认")'
             if row.get("override_cents"):
                 cap = row["override_cents"] / 100
                 warn_f = (f'=IF(AND($H{r}>{tol:g},$H{r}<={cap:.2f},$G{r}<TODAY()),'
                           f'"{AR_OVERRIDE_STATUS}",{warn_f[1:]})')
             reason_text = row["未回收原因"].replace('"', '""')
-            reason_f = f'=IF($H{r}<={tol:g},"","{reason_text}")'
+            threshold = 0 if row.get("tail") else tol
+            reason_f = f'=IF($H{r}<={threshold:g},"","{reason_text}")'
             vals = [row['客户'], f'=HYPERLINK("#\'{job}\'!A1","{job}")',
                     row['批次'], row['款类'], warn_f, row['inv_dt'],
                     row['due_dt'], amt_f, reason_f]
@@ -1101,7 +1134,7 @@ def build_unpaid_sheet(wb, contracts, terms, shipments, invoices, payments, devi
     for c in range(2, 8):
         ws.cell(row=r, column=c).fill = FILL_TOTAL
         ws.cell(row=r, column=c).border = BORDER
-    set_cell(ws, r, 8, f'=SUM(H3:H{r - 1})', font=F_BOLD, fill=FILL_TOTAL,
+    set_cell(ws, r, 8, f'=SUM(H3:H{r - 1})' if rows else '=0', font=F_BOLD, fill=FILL_TOTAL,
              align=AL_R, fmt=FMT_MONEY, trusted_formula=True)
     set_cell(ws, r, 9, '', fill=FILL_TOTAL)
     return len(rows)
@@ -1148,6 +1181,14 @@ def build_from_data(contracts, terms, devices, shipments, invoices, payments, ou
                    '设备含税合计', '开票金额合计', '已回款合计', '回款率', '预警', '备注']
     for c, h in enumerate(nav_headers, 1):
         set_cell(ws_nav, 2, c, h, font=F_HEAD, fill=FILL_HEAD, align=AL_C)
+    written = {}
+    history = (rules or {}).get(tails.HISTORY, [])
+    for entry in tails.current(history).values():
+        if entry["mode"] == "writeoff":
+            written[entry["job"]] = written.get(entry["job"], 0) + entry["cents"]
+    if history:
+        set_cell(ws_nav, 2, 14, "尾差核销", font=F_HEAD, fill=FILL_HEAD, align=AL_C)
+        ws_nav.column_dimensions['N'].width = 15
     ws_nav.freeze_panes = 'A3'
     nav_widths = [24, 10, 26, 10, 36, 8, 10, 14, 14, 14, 8, 14, 20]
     for c, w in enumerate(nav_widths, 1):
@@ -1215,6 +1256,12 @@ def build_from_data(contracts, terms, devices, shipments, invoices, payments, ou
                 align = AL_C
             set_cell(ws_nav, nav_row, c, v, align=align, fmt=fmt,
                      trusted_formula=c in (2, 6, 7, 8, 9, 10, 11, 12))
+        if history:
+            set_cell(ws_nav, nav_row, 14, written.get(job, 0) / 100, fmt=FMT_MONEY)
+            if job in written:
+                set_cell(ws_nav, nav_row, 12,
+                         f'=IF(ROUND(I{nav_row}-J{nav_row}-N{nav_row},2)=0,"已结清（含核销）",{vals[11][1:]})',
+                         trusted_formula=True)
         style_link(ws_nav.cell(nav_row, 2))
         ws_nav.row_dimensions[nav_row].height = max(
             16, 14 * (po.count('\n') + 1), 14 * (content.count('\n') + 1))
@@ -1239,6 +1286,25 @@ def build_from_data(contracts, terms, devices, shipments, invoices, payments, ou
         ws_nav.conditional_formatting.add(warn_range, FormulaRule(
             formula=['ISNUMBER(SEARCH("已回款",L3))'], fill=FILL_WARN_GRN, font=F_WARN_GRN))
 
+    if history:
+        sheet = wb.create_sheet("尾差处理记录")
+        headers = ["JOB No", "批次", "款类", "币种", "合同分摊", "开票", "实收", "差额", "有效核销",
+                   "处理", "状态", "原因", "备注", "操作人", "操作时间", "复核日期", "结束人", "结束时间", "结束原因"]
+        for i, title in enumerate(headers, 1):
+            set_cell(sheet, 1, i, title, font=F_HEAD, fill=FILL_HEAD)
+            sheet.column_dimensions[get_column_letter(i)].width = 26 if i >= 12 else 17
+        for index, item in enumerate(history, 2):
+            amount = item["cents"] / 100
+            values = [item["job"], item["batch"], item["kind"], item["currency"],
+                      item["contract"]/100, item["billed"]/100, item["paid"]/100, amount,
+                      amount if item["mode"] == "writeoff" and not item.get("closed") else 0,
+                      tails.MODES[item["mode"]], item.get("closed", "有效"), item["reason"], item["note"],
+                      item["operator"], item["at"], item["review"], item.get("closed_by", ""),
+                      item.get("closed_at", ""), item.get("close_reason", "")]
+            for i, value in enumerate(values, 1):
+                set_cell(sheet, index, i, value, fmt=FMT_MONEY if 5 <= i <= 9 else None)
+        sheet.freeze_panes = "E2"
+        sheet.auto_filter.ref = sheet.dimensions
     wb.save(out)
     return out
 
@@ -1398,13 +1464,14 @@ def verify(path, rules=None):
                 if crit not in h:
                     problems.append(('未回收批次条件', er['JOB No'], r, crit))
             e = str(up.cell(r, 5).value or '')
-            if 'TODAY()' not in e or f'$H{r}' not in e:
+            if ('TODAY()' not in e and not er.get('tail')) or f'$H{r}' not in e:
                 problems.append(('未回收预警公式', er['JOB No'], r, e))
             rr = str(up.cell(r, 9).value or '')
-            if not rr.startswith(f'=IF($H{r}<={tol:g}'):
+            threshold = 0 if er.get("tail") else tol
+            if not rr.startswith(f'=IF($H{r}<={threshold:g}'):
                 problems.append(('未回收原因公式', er['JOB No'], r, rr))
     last = 2 + len(exp_rows)
-    if str(up.cell(up.max_row, 8).value or '') != f'=SUM(H3:H{last})':
+    if str(up.cell(up.max_row, 8).value or '') != (f'=SUM(H3:H{last})' if exp_rows else '=0'):
         problems.append(('未回收合计公式', up.cell(up.max_row, 8).value))
     # 每页最后一行返回导航超链接
     for job in JOBS:

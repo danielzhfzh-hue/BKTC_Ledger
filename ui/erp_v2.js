@@ -288,15 +288,29 @@
       const code = currencies.get(row.job) || "RMB";
       totals[code] = (totals[code] || 0) + row.amount;
     }
+    const jobs = [...new Set(rows.map(row => row.job))];
     $("erpResiduals").innerHTML = rows.length && (!workLane || workLane === "财务")
-      ? '<details class="erp-residuals"><summary>' + rows.length + ' 笔容差内尾差 · ' +
-        esc(formatAmounts(totals)) + '　展开核对</summary>' + rows.map(row =>
-          '<button class="erp-text-button" data-job="' + esc(row.job) + '">' +
-          esc([row.job, row.batch, row.kind, money(row.amount, currencies.get(row.job))].join(" · ")) +
-          ' →</button>').join("") + '</details>' : "";
+      ? '<details class="erp-residuals" open><summary>' + rows.length + ' 笔尾差待核对 · ' +
+        esc(formatAmounts(totals)) + '</summary>' + jobs.map(job => {
+          const items = rows.filter(r => r.job === job);
+          const actionable = items.some(r => r.key);
+          return '<div class="tail-line"><button class="erp-text-button" data-job="' + esc(job) + '">' +
+            esc(job) + '</button><span>' + items.map(r => esc([r.batch, r.kind, money(r.amount, currencies.get(job)),
+            r.status || "合同分摊差异"].join(" · "))).join("<br>") + '</span>' +
+            (actionable ? '<button data-tail-job="' + esc(job) + '">处理尾差</button>' : '需核对原单') + '</div>';
+        }).join("") + '</details>' : "";
   }
 
-  $("erpResiduals").addEventListener("click", event => openFromRows(event, "erpResiduals", "回款"));
+  function handleTail(event) {
+    const button = event.target.closest("[data-tail-job]");
+    if (!button) return false;
+    window.ResidualUI.open(button.dataset.tailJob, erpWorkspace, refreshErpWorkspace);
+    return true;
+  }
+
+  $("erpResiduals").addEventListener("click", event => {
+    if (!handleTail(event)) openFromRows(event, "erpResiduals", "应收");
+  });
 
   function renderDashboard() {
     if (!erpWorkspace) return;
@@ -492,6 +506,7 @@
         (nextTab === "总览" ? "" : '<button data-detail-tab="' + nextTab + '">查看相关记录</button>') + '</div>' : "") +
       '<div class="erp-detail-metrics">' + metrics.map(([label, value]) =>
         '<div class="erp-detail-metric"><span>' + label + '</span><b>' + esc(money(value, x.currency)) + '</b></div>').join("") + '</div>' +
+      (window.ResidualUI?.banner(x, erpWorkspace) || "") +
       '<div class="erp-lifecycle" role="group" aria-label="按业务环节查看记录">' + life.map(([name, tab], i) => {
         const phase = i < x.stage_index ? "done" : i === x.stage_index ? "current" : "";
         return '<button class="erp-life-step ' + phase + '" data-detail-tab="' + tab + '" aria-pressed="' +
@@ -1271,6 +1286,7 @@
     $("erpAcceptanceFilter")?.focus({ preventScroll: true });
   });
   $("erpOrderDetail").addEventListener("click", (event) => {
+    if (handleTail(event)) return;
     const tab = event.target.closest("[data-detail-tab]");
     if (tab) {
       selectedDetailTab = tab.dataset.detailTab;
@@ -1387,7 +1403,7 @@
       closeWorkItem();
       return;
     }
-    if (event.isComposing || event.defaultPrevented || document.querySelector(".modal:not(.hidden), .modal-backdrop:not(.hidden)")) return;
+    if (event.isComposing || event.defaultPrevented || document.querySelector("dialog[open], .modal:not(.hidden), .modal-backdrop:not(.hidden)")) return;
     if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
       event.preventDefault();
       searchInput.focus();

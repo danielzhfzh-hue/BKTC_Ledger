@@ -1071,3 +1071,50 @@ main { scrollbar-gutter: stable; }
 .erp-search-tabs button[aria-pressed="true"] { background: var(--brand); color: white; }
 .erp-search-results { scroll-padding-top: 52px; }
 .erp-search-item[hidden] { display: none; }
+
+/* Receivable reconciliation */
+.tail-limit, .tail-line, .tail-banner, .tail-total, .tail-heading, .tail-footer, .tail-history {
+  display: flex; align-items: center; gap: 14px; justify-content: space-between;
+}
+.tail-limit { justify-content: flex-start; flex-wrap: wrap; padding: 6px 0; }
+.tail-limit b { min-width: 44px; }
+.tail-limit label { display: grid; gap: 4px; font-size: 12px; }
+#tailLimits input { width: 128px; }
+.tail-line { padding: 8px 0 0; font-variant-numeric: tabular-nums; }
+.tail-line span { flex: 1; line-height: 1.7; }
+.tail-line button { flex: none; }
+.tail-banner { margin: 12px 0; background: #edf5f1; padding: 11px 16px; border-radius: 8px; color: #174e43; }
+.tail-banner small, .tail-dialog small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.tail-dialog {
+  width: min(880px, 94vw); max-height: 90vh; margin: auto; overflow: hidden; padding: 0;
+  border: 1px solid var(--line); border-radius: 14px; color: var(--ink);
+  background: white; box-shadow: 0 24px 86px #102b2530; font-size: 14px;
+}
+.tail-dialog[open] { display: flex; flex-direction: column; }
+.tail-dialog::backdrop { background: rgba(12,33,26,.38); }
+.tail-heading, .tail-footer { padding: 14px 24px; flex: none; }
+.tail-heading { border-bottom: 1px solid var(--line); }
+.tail-heading h2 { margin: 4px 0; font-size: 21px; }
+.tail-footer { border-top: 1px solid var(--line); justify-content: flex-end; }
+#tailError { margin-right: auto; color: var(--danger); }
+.tail-content { padding: 16px 24px; overflow: auto; }
+.tail-content table { width: 100%; border-collapse: collapse; table-layout: auto; font-variant-numeric: tabular-nums; }
+.tail-content :is(th,td) { text-align: right; padding: 10px 6px; border: 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.tail-content :is(th,td):first-child { text-align: left; }
+.tail-content input[type=checkbox] { width: auto; accent-color: var(--brand); vertical-align: middle; }
+.tail-total { font-size: 16px; padding: 13px 10px; background: #e9f5ef; color: #165c4b; }
+.tail-options { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 17px 0 10px; }
+.tail-content :is(select,input:not([type=checkbox])) { display: block; width: 100%; padding: 8px; margin: 5px 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; }
+.tail-content [hidden] { display: none; }
+#tailHint { font-size: 13px; color: var(--muted); margin: 6px 0; }
+.tail-history { overflow-wrap: anywhere; border-top: 1px solid var(--line); padding: 12px 0; }
+.tail-history button { flex: none; }
+.tail-dialog .tail-content table input[type=checkbox] { width: 17px; height: 17px; min-height: 0; margin: 0 6px 0 0; }
+.tail-dialog th { position: static; }
+@media(max-height:750px) {
+  .tail-dialog[open] { max-height: 96vh; }
+  .tail-heading, .tail-footer { padding: 10px 20px; }
+  .tail-content { padding: 10px 20px; }
+  .tail-total { padding: 9px 8px; }
+  .tail-content :is(th,td) { padding: 8px 5px; }
+}

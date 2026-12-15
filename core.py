@@ -655,7 +655,7 @@ def import_from_export_dir(dirpath):
     return derive(data)
 
 
-def summary(data):
+def summary(data, rules=None):
     counts = {t: len(data.get(t, [])) for t in TABLES}
     contracts = data.get("合同订单", [])
     terms = data.get("付款条件", [])
@@ -663,7 +663,7 @@ def summary(data):
     invoices = data.get("开票记录", [])
     payments = data.get("回款记录", [])
     devices = data.get("设备台账", [])
-    unpaid = compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices)
+    unpaid = compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices, rules)
     counts["未回收行数"] = len(unpaid)
     counts["未回收合计"] = round(sum(r["未回收金额"] or 0 for r in unpaid), 2)
     counts["未回收金额待确认行数"] = sum(r["未回收金额"] is None for r in unpaid)
@@ -699,7 +699,7 @@ def generate_xlsx(data, out, rules=None):
         data["合同订单"], data["付款条件"], data["设备台账"],
         data["发货批次"], data["开票记录"], data["回款记录"], out, rules=rules,
     )
-    return out, issues, summary(data)
+    return out, issues, summary(data, rules)
 
 
 def backup_xlsx(path, keep=10):

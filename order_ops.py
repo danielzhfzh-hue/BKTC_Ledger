@@ -17,6 +17,7 @@ from typing import Any
 
 from build_ledger_main import AR_OVERRIDE_STATUS
 import core
+import residuals as tails
 
 
 STAGE_LABELS = (
@@ -147,9 +148,14 @@ def build_order_snapshots(data: dict[str, list[dict[str, Any]]], rules=None,
     current = _today(today)
     if _prepared is None:
         derived = core.derive(copy.deepcopy(data), as_of=current)
-        unpaid_rows = core.unpaid_report_rows(derived, rules, already_derived=True, as_of=current)
+        balances = []
+        unpaid_rows = core.unpaid_report_rows(derived, rules, already_derived=True, as_of=current, residuals=balances)
     else:
-        derived, unpaid_rows = _prepared
+        derived, unpaid_rows, balances = _prepared
+    written = defaultdict(int)
+    for item in balances:
+        if item.get("status") == "核销":
+            written[item["job"]] += item["cents"]
     unpaid_by_job: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in unpaid_rows:
         unpaid_by_job[_text(row.get("JOB No"))].append(row)
@@ -213,6 +219,12 @@ def build_order_snapshots(data: dict[str, list[dict[str, Any]]], rules=None,
         tolerance = float((rules or {}).get("金额容差", 0.01))
         financial_status = "待确认" if amount_unknown else ("已收清" if outstanding <= tolerance and paid_amount > 0 else "部分回款" if paid_amount > 0 else "未回款")
 
+        writeoff = written[job] / 100
+        billed_balance = (tails.cents(invoice_amount) - tails.cents(paid_amount) - written[job]) / 100
+        if writeoff and not amount_unknown and outstanding == 0 and billed_balance == 0:
+            financial_status = "已结清（含尾差核销）"
+        elif not amount_unknown and outstanding > 0 and paid_amount > 0:
+            financial_status = "部分回款"
         stage, stage_index = "已受注", 0
         if devices and pending_serial:
             stage, stage_index = "待生产", 1
@@ -226,7 +238,7 @@ def build_order_snapshots(data: dict[str, list[dict[str, Any]]], rules=None,
             stage, stage_index = "回款", 5
         if (fulfillment_complete and not amount_unknown and expected_gross > 0
                 and abs(invoice_amount - expected_gross) <= tolerance
-                and abs(paid_amount - expected_gross) <= tolerance and outstanding <= tolerance):
+                and abs(billed_balance) <= tolerance and outstanding == 0):
             stage, stage_index = "已结清", 6
 
         overdue_rows, due_soon_rows = [], []
@@ -272,6 +284,7 @@ def build_order_snapshots(data: dict[str, list[dict[str, Any]]], rules=None,
             "scheduled_count": len(scheduled_devices), "accepted_count": len(accepted_devices),
             "pending_serial": pending_serial, "total_untaxed": total_untaxed,
             "expected_gross": expected_gross, "invoice_amount": invoice_amount,
+            "writeoff": writeoff, "billed_balance": billed_balance,
             "paid_amount": paid_amount, "outstanding": None if amount_unknown else outstanding,
             "ship_pct": ship_pct, "accept_pct": accept_pct, "invoice_pct": invoice_pct,
             "paid_pct": paid_pct, "stage": stage, "stage_index": stage_index,
@@ -348,12 +361,14 @@ def build_actions(data: dict[str, list[dict[str, Any]]], rules=None,
                   work_items: list[dict[str, Any]] | None = None, *,
                   _prepared=None, _orders=None, _finance=None) -> list[dict[str, Any]]:
     current = _today(today)
+    balances = []
     if _prepared is None:
         derived = core.derive(copy.deepcopy(data), as_of=current)
-        _prepared = (derived, core.unpaid_report_rows(derived, rules, already_derived=True, as_of=current))
+        _prepared = (derived, core.unpaid_report_rows(derived, rules, already_derived=True, as_of=current,
+                                                      residuals=balances))
     else:
         derived = _prepared[0]
-    orders = _orders if _orders is not None else build_order_snapshots(data, rules, current, _prepared=_prepared)
+    orders = _orders if _orders is not None else build_order_snapshots(data, rules, current, _prepared=(*_prepared, balances))
     snapshots = {row["job"]: row for row in orders}
     finance = _finance if _finance is not None else build_finance(data, rules, current, _prepared=_prepared)
     actions = []
@@ -369,7 +384,7 @@ def build_actions(data: dict[str, list[dict[str, Any]]], rules=None,
         })
 
     for row in finance["rows"]:
-        if row["overdue_adjusted"]:
+        if row["overdue_adjusted"] or "尾差" in _text(row.get("未回收原因")):
             continue
         days, job = row["days"], row["job"]
         source = _text(row.get("批次")) + ":" + _text(row.get("款类"))
@@ -437,11 +452,13 @@ def build_workspace(data: dict[str, list[dict[str, Any]]], rules=None,
     residuals = []
     prepared = (derived, core.unpaid_report_rows(
         derived, rules, already_derived=True, as_of=current, residuals=residuals))
-    orders = build_order_snapshots(data, rules, current, _prepared=prepared)
+    orders = build_order_snapshots(data, rules, current, _prepared=(*prepared, residuals))
     finance = build_finance(data, rules, current, _prepared=prepared)
     actions = build_actions(data, rules, current, work_items, _prepared=prepared, _orders=orders, _finance=finance)
     return {
-        "as_of": current.isoformat(), "residuals": residuals, "orders": orders, "actions": actions, "finance": finance,
+        "as_of": current.isoformat(), "orders": orders, "actions": actions, "finance": finance,
+        "residuals": [r for r in residuals if r.get("status", "待处理") in ("待处理", "到期复核")],
+        "adjustments": (rules or {}).get(tails.HISTORY, []),
         "stage_counts": [{"stage": label, "count": sum(1 for row in orders if row["stage"] == label)} for label in STAGE_LABELS],
         "kpis": {
             "orders": len(orders), "action_count": len(actions),

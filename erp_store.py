@@ -357,3 +357,36 @@ def complete_work_item(path, item_id, *, expected_revision=None, audit_context=N
         path, item, expected_revision=expected_revision,
         audit_context=audit_context, backup=True,
     )
+
+
+def process_residuals(path, request, expected_revision, audit_context):
+    """Only mutate the protected journal; do not re-save orders or bank receipts."""
+    import core
+    import residuals
+
+    if type(expected_revision) is not int:
+        raise ValueError("缺少数据库修订号，请刷新")
+    _revision_guard(path, expected_revision)
+    backup = database._backup_database(path)
+    conn = database._connect(path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        database._assert_business_state(conn)
+        revision = int(database._meta(conn, "revision", "0"))
+        if revision != expected_revision:
+            raise database.StaleImportError("数据库已更新，请重新加载后核对")
+        rules = database._rules_from_connection(conn)
+        before = {r["id"]: dict(r) for r in rules.get(residuals.HISTORY, [])}
+        rows = []
+        core.unpaid_report_rows(database._data_from_connection(conn), rules, residuals=rows)
+        residuals.apply(rules, rows, request, audit_context["operator_name"])
+        entries = rules[residuals.HISTORY]
+        changes = [_audit_change("尾差处理", r["id"], r["job"], before.get(r["id"]), r)
+                   for r in entries if before.get(r["id"]) != r]
+        conn.execute("INSERT OR REPLACE INTO _warning_rules(key,value_json) VALUES(?,?)",
+                     (residuals.HISTORY, json.dumps(entries, ensure_ascii=False)))
+        result = _finish(conn, revision, "residual_" + request["mode"],
+                         {"尾差处理": len(changes)}, changes, audit_context)
+        return {**result, "rules": rules, "backup": backup}
+    finally:
+        conn.close()

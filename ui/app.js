@@ -613,6 +613,7 @@ $("summaryCards").addEventListener("click", (e) => {
 });
 
 function renderRules() {
+  window.ResidualUI.renderLimits();
   const r = state.rules || {};
   $("rulesDays").value = r["临近天数"] ?? 30;
   $("rulesTol").value = r["金额容差"] ?? 0.01;
@@ -623,6 +624,7 @@ function renderRules() {
 function rulesFromForm() {
   return {
     ...state.rules,
+    "尾差限额（分）": window.ResidualUI.readLimits(),
     "临近天数": Math.max(1, Math.round(Number($("rulesDays").value) || 30)),
     "金额容差": Math.max(0, Number($("rulesTol").value) || 0),
     "未验收待确认": $("rulesUnacc").checked,
@@ -630,7 +632,7 @@ function rulesFromForm() {
   };
 }
 
-for (const id of ["rulesDays", "rulesTol", "rulesUnacc", "rulesInvBad"]) {
+for (const id of ["rulesDays", "rulesTol", "rulesUnacc", "rulesInvBad", "tailLimits"]) {
   $(id).addEventListener("input", () => {
     state.rules = rulesFromForm();
     state.dirty = true;
@@ -641,6 +643,7 @@ for (const id of ["rulesDays", "rulesTol", "rulesUnacc", "rulesInvBad"]) {
 
 $("btnRulesDefault").addEventListener("click", () => {
   state.rules = { ...state.rules, "临近天数": 30, "金额容差": 0.01, "未验收待确认": true, "发票异常待确认": true };
+  delete state.rules["尾差限额（分）"];
   renderRules();
   state.dirty = true;
   markAuditAction("warning_rule_reset");
@@ -2416,6 +2419,7 @@ function acceptSavedSnapshot(r, snapshot) {
   if (changed) {
     const { data, rules, ...metadata } = r;
     applyBackendState(metadata);
+    if (rules?.["尾差处理记录"]) state.rules["尾差处理记录"] = rules["尾差处理记录"];
     state.dirty = true;
   } else {
     applyBackendState(r);
@@ -2667,7 +2671,7 @@ async function loadAuditEvents(offset = 0) {
   $("btnAuditPrevious").disabled = true;
   $("btnAuditNext").disabled = true;
   if ($("auditTable").options.length === 1 && state.schema) {
-    for (const table of [...Object.keys(state.schema), "预警规则", "报价单", "报价明细"]) {
+    for (const table of [...Object.keys(state.schema), "预警规则", "尾差处理", "报价单", "报价明细"]) {
       $("auditTable").insertAdjacentHTML("beforeend", `<option value="${esc(table)}">${esc(table)}</option>`);
     }
   }

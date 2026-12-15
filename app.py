@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-__version__ = "1.15.8"
+__version__ = "1.15.9"
 APP_DISPLAY_NAME = "上海康肯销售订单管理系统"
 REPO = "danielzhfzh-hue/BKTC_Ledger"
 CANONICAL_PROJECT_ROOT = "/Users/danielzhu/projects/订单整理/BKTC_Ledger"
@@ -556,10 +556,18 @@ class Api:
         result = self._save_database(data, rules, audit_context)
         self.database_revision = result["revision"]
         return {"ok": True, "path": self.database_path,
-                "data": result["data"], "revision": result["revision"],
+                "data": result["data"], "rules": result["rules"], "revision": result["revision"],
                 "backup": result["backup"], "issues": result["issues"],
                 "audit_event_id": result["audit_event_id"],
                 "audit_change_count": result["audit_change_count"]}
+
+    def process_residuals(self, request, revision, store):
+        if store != self.database_path or revision != self.database_revision:
+            raise database.StaleImportError("数据库或修订号已变化，请重新核对")
+        result = erp_store.process_residuals(
+            store, request, revision, self._audit_context(None, "residual_adjustment"))
+        self.database_revision = result["revision"]
+        return result
 
     def preview_editable_import(self, workbook_path):
         self._editable_import = None
@@ -596,7 +604,7 @@ class Api:
         )
         self._editable_import = None
         self.database_revision = result["revision"]
-        return {"ok": True, "path": self.database_path, "data": result["data"],
+        return {"ok": True, "path": self.database_path, "data": result["data"], "rules": result.get("rules"),
                 "revision": result["revision"], "backup": result["backup"],
                 "issues": result["issues"], "audit_event_id": result["audit_event_id"]}
 
@@ -609,10 +617,10 @@ class Api:
         saved = self._save_database(data, rules, audit_context, "generate_ledger")
         self.database_revision = saved["revision"]
         out, issues, counts, notice = _generate_xlsx_with_fallback(
-            saved["data"], self.xlsx_path, rules
+            saved["data"], self.xlsx_path, saved["rules"]
         )
         return {"ok": True, "out": out, "issues": issues, "counts": counts,
-                "data": saved["data"], "revision": saved["revision"],
+                "data": saved["data"], "rules": saved["rules"], "revision": saved["revision"],
                 "xlsx_path": out, "xlsx_exists": True, "notice": notice,
                 "audit_event_id": saved["audit_event_id"],
                 "audit_change_count": saved["audit_change_count"]}

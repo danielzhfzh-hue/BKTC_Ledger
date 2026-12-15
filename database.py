@@ -25,6 +25,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 import core
+import residuals
 
 
 DATABASE_VERSION = 11
@@ -702,6 +703,14 @@ def _audit_changes(old_data, new_data, old_rules, new_rules, requested_data=None
     old_rules = old_rules or {}
     new_rules = new_rules or {}
     for key in sorted(set(old_rules) | set(new_rules)):
+        if key == residuals.HISTORY:
+            prior = {r["id"]: r for r in old_rules.get(key, [])}
+            for row in new_rules.get(key, []):
+                if row != prior.get(row["id"]):
+                    changes.append({"table_name": "尾差处理", "record_id": row["id"], "job_no": row["job"],
+                                    "operation": "update", "field_name": "自动复核",
+                                    "old_value": prior.get(row["id"]), "new_value": row, "origin": "system"})
+            continue
         before, after = old_rules.get(key), new_rules.get(key)
         if before != after:
             changes.append({
@@ -1030,6 +1039,22 @@ def save_database(path, data, rules=None, *, reason="manual_save", backup=True,
             )
         old_data = _data_from_connection(conn)
         old_rules = _rules_from_connection(conn)
+        # Journal is server-owned. A normal save or editable Excel import may
+        # invalidate decisions but must never manufacture or reinstate one.
+        rules = dict(rules)
+        rules.pop(residuals.HISTORY, None)
+        residuals.limits(rules, "RMB")
+        if residuals.HISTORY in old_rules:
+            journal = [dict(r) for r in old_rules[residuals.HISTORY]]
+            rules[residuals.HISTORY] = journal
+            if residuals.current(journal):
+                balances = []
+                core.unpaid_report_rows(prepared, rules, already_derived=True, residuals=balances)
+                valid = {r.get("key") for r in balances}
+                for item in residuals.current(journal).values():
+                    if item["key"] not in valid:
+                        residuals.close(item, "自动失效", (audit_context or {}).get("operator_name", "系统"),
+                                        "开票、回款或应收依据已变化，按最新余额重新核对")
         changes = _audit_changes(
             old_data, prepared, old_rules, rules, requested_data=requested_data
         )
@@ -1092,7 +1117,7 @@ def save_database(path, data, rules=None, *, reason="manual_save", backup=True,
         "backup": backup_path,
         "audit_event_id": audit_event_id,
         "audit_change_count": len(changes) if audit_event_id else 0,
-        "data": load_database(path),
+        "data": load_database(path), "rules": rules,
         "issues": issues,
     }
 

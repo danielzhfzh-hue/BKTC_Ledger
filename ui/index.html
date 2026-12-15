@@ -333,7 +333,12 @@
               <td>应收回款日在 N 天内显示「②临近」并写入“临近”原因（默认 30 天）。</td></tr>
           <tr><td>金额容差</td>
               <td><input type="number" id="rulesTol" min="0" step="0.01"></td>
-              <td>未回收金额 ≤ 容差视为「已回清」（默认 0.01）。</td></tr>
+              <td>普通计算误差按容差过滤。已识别的开票少收款需单独确认，不能自动核销。</td></tr>
+          <tr><td>尾差处理</td><td colspan="2">
+            <p>按币种设置，单位为该币种金额。识别上限为 0 时不新增快捷处理项。单笔上限不能超过识别上限，累计上限按同一订单有效核销合计校验。</p>
+            <div id="tailLimits"></div>
+            <small>所有核销均需财务确认。保存规则后生效，不会自动核销。外币默认关闭。</small>
+          </td></tr>
           <tr><td>未验收 → ④待确认</td>
               <td><input type="checkbox" id="rulesUnacc"></td>
               <td>验收款未验收时不按日期判逾期，显示④待确认（默认开启）。</td></tr>
@@ -391,7 +396,7 @@
         <label>结束日期<input id="auditDateTo" type="date"></label>
         <label>操作人<input id="auditOperator" placeholder="包含…"></label>
         <label>JOB No<input id="auditJob" placeholder="包含…"></label>
-        <label>保存来源<select id="auditSource"><option value="">全部</option><option value="manual_save">手动保存</option><option value="generate_ledger">导出台账</option><option value="quotation_save">报价保存</option></select></label>
+        <label>保存来源<select id="auditSource"><option value="">全部</option><option value="manual_save">手动保存</option><option value="residual_adjustment">尾差处理</option><option value="generate_ledger">导出台账</option><option value="quotation_save">报价保存</option></select></label>
         <label>业务表<select id="auditTable"><option value="">全部</option></select></label>
         <label>类型<select id="auditOperation"><option value="">全部</option><option value="insert">新增</option><option value="update">修改</option><option value="delete">删除</option></select></label>
         <button id="btnAuditRefresh" class="primary">查询并验证</button>
@@ -723,6 +728,7 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="app.js"></script>
+<script src="residuals.js"></script>
 <script src="erp_v2.js"></script>
 <script src="i18n.js"></script>
 </body>

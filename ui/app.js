@@ -1096,6 +1096,7 @@ function renderMoveInDefaults(form) {
   setDateInputValue("moveInIssueDate", form.issue_date);
   setDateInputValue("moveInDate", form.move_in_date);
   $("moveInTime").value = s(form.move_in_time);
+  $("moveInPeriod").value = s(form.move_in_period);
   $("moveInContact").value = s(form.contact);
   $("moveInCustomer").value = s(form.customer);
   $("moveInAddress").value = s(form.address);
@@ -1108,7 +1109,7 @@ function renderMoveInDefaults(form) {
   $("moveInNotes").value = s(form.notes);
   $("moveInSystemNotes").textContent = form.system_notes
     ? `系统自动带入：${String(form.system_notes).replace(/\n/g, "；")}`
-    : "设备与 PO 对应关系将写入搬入依頼書的全量设备明细，不再挤在特記事項中。";
+    : "PO 将按原表格式写入特記事項。";
   $("moveInManager").value = s(form.manager);
   $("moveInIssuer").value = s(form.issuer);
 }
@@ -1153,6 +1154,7 @@ function readMoveInForm() {
     issue_date: $("moveInIssueDate").value,
     move_in_date: $("moveInDate").value,
     move_in_time: $("moveInTime").value.trim(),
+    move_in_period: $("moveInPeriod").value,
     contact: $("moveInContact").value.trim(),
     customer: $("moveInCustomer").value.trim(),
     address: $("moveInAddress").value.trim(),

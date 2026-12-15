@@ -1,4 +1,30 @@
-# 工程交接｜2026-11-09
+# 工程交接
+
+## 2026-12-08 打包 1.15.6
+
+- 源码分支为 `release/vps-updater-1.15.6`，构建提交为 `7ad447b`。Windows x64 和 macOS arm64 的[构建和测试](https://github.com/danielzhfzh-hue/BKTC_Ledger/actions/runs/47983472669)均已通过。
+- 打包前在 Chromium 和 WebKit 通过正常按钮走完搬入依頼書的生成流程，并调用实际 SQLite 后端写出 XLSX。核对了单批次选择限制、缺日期提示、AM／PM 圈选、设备对应关系、原版栏位和 A4 分页。2 台样张为 1 页，31 台样张为 3 页。
+- 已校验程序包内嵌版本、前端文件和 AM／PM 导出依赖；macOS arm64 的代码签名与命令行启动也通过。Windows 仍待桌面实机安装验收。
+- 此次为本地归档。Windows x64 和 macOS arm64 的 VPS 在线版本仍为 1.15.5。
+
+| 平台 | 程序包 | 本地程序 |
+| --- | --- | --- |
+| Windows x64 | [ZIP](releases/updates/1.15.6/BKTC_Ledger-Windows-x86_64.zip) | [EXE](releases/builds/1.15.6/Windows-x86_64/BKTC_Ledger.exe) |
+| Apple 芯片 Mac | [tar.gz](releases/updates/1.15.6/BKTC_Ledger-macOS-arm64.tar.gz) | [App](releases/builds/1.15.6/BKTC_Ledger.app) |
+
+## 2026-12-08 发布 1.15.5
+
+- 源码位于 `release/vps-updater-1.15.5`。构建提交为 `5e9568b`，[Windows x64 和 Apple 芯片 Mac 的构建与测试通过](https://github.com/danielzhfzh-hue/BKTC_Ledger/actions/runs/47980002724)。
+- 两个更新包均已发布至 VPS。使用客户端的 TLS 信任和签名验证规则下载两个程序包，实际大小和 SHA-256 均与签名清单一致。Intel Mac 的线上版本保留 1.15.1。
+- 日期选中后即关闭日历。搬入依頼書按 KE-403 参考版式每行显示一台设备，设备较多时自动分页。
+- Apple 芯片 Mac 已验证包签名和命令行启动。Windows 已核对 EXE 架构、内置版本和前端内容。两端桌面客户端的实际安装替换流程待验收。
+
+| 平台 | 更新包 | 本地程序 |
+| --- | --- | --- |
+| Windows x64 | [ZIP](releases/updates/1.15.5/BKTC_Ledger-Windows-x86_64.zip) | [EXE](releases/builds/1.15.5/Windows-x86_64/BKTC_Ledger.exe) |
+| Apple 芯片 Mac | [tar.gz](releases/updates/1.15.5/BKTC_Ledger-macOS-arm64.tar.gz) | [App](releases/builds/1.15.5/BKTC_Ledger.app) |
+
+## 2026-11-09 历史交接
 
 ## 当前基线
 

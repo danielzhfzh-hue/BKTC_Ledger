@@ -851,7 +851,18 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
         pay_price = {t: cover_price(pay_by_t[t], devs) for t in types}
 
         agg = {}
-        batch_unacc = {}
+        # Split mixed acceptance batches by device coverage, keeping other terms intact.
+        coverage = {}
+        for device in devs:
+            if s(device['是否无偿']) == '是':
+                continue
+            batch = s(device['发货批次'])
+            serial = s(device['製造番号'])
+            invoices_for_device = (matching_records(inv_by_t.get('验收款', []), serial, batch)
+                                   or matching_records(full_invs, serial, batch))
+            covered = any(s(i.get('状态')) == '已开' for i in invoices_for_device)
+            coverage.setdefault(batch, set()).add(covered)
+        mixed = {batch for batch, flags in coverage.items() if len(flags) > 1}
         batch_war = {}
         batch_war_missing = {}
         for d in devs:
@@ -859,9 +870,6 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                 continue
             ser, batch = s(d['製造番号']), s(d['发货批次'])
             price = num(d['未税单价']) or 0
-            if s(d['验收状态']) != '已验收':
-                batch_unacc.setdefault(batch, 0)
-                batch_unacc[batch] += 1
             wend = to_dt(d.get('质保结束日'))
             if not wend:
                 batch_war_missing[batch] = True
@@ -871,15 +879,19 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                 rt = rates.get(t)
                 if not rt:
                     continue
-                key = (batch, t)
+                matched_invoices = (matching_records(inv_by_t[t], ser, batch)
+                                    or matching_records(full_invs, ser, batch))
+                split = t == '验收款' and batch in mixed
+                billed = split and any(s(i.get('状态')) == '已开' for i in matched_invoices)
+                key = (batch, t, billed)
                 a = agg.setdefault(key, {'应收': 0.0, '已开': 0.0, '已回': 0.0,
                                          'invoice_ids': set(), 'payment_ids': set(), 'allocated': False,
                                          'inv_dates': [], 'dues': [], 'inv_bad': False})
                 recv = price * 1.13 * rt
                 a['应收'] += recv
-                matched_invoices = matching_records(inv_by_t[t], ser, batch)
-                if not matched_invoices and full_invs:
-                    matched_invoices = matching_records(full_invs, ser, batch)
+                a.setdefault('serials', []).append(ser)
+                if s(d['验收状态']) != '已验收':
+                    a['unaccepted'] = True
                 for inv in matched_invoices:
                     rid = s(inv['记录ID'])
                     a['invoice_ids'].add(rid)
@@ -906,12 +918,12 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
 
         # 批次级封顶：整批已回 ≥ 整批应收时（如人工整台付清记录），该批不再列未回收
         batch_recv, batch_paid = {}, {}
-        for (batch, t), a in agg.items():
+        for (batch, t, _), a in agg.items():
             batch_recv[batch] = batch_recv.get(batch, 0.0) + a['应收']
             batch_paid[batch] = batch_paid.get(batch, 0.0) + a['已回']
         skip_batches = {b for b in batch_recv if settlement_amount(batch_recv[b] - batch_paid.get(b, 0.0)) <= tol}
 
-        for (batch, t), a in sorted(agg.items(),
+        for (batch, t, billed), a in sorted(agg.items(),
                                     key=lambda kv: (cust[job], job, natural_batch_key(kv[0][0]),
                                                     CANON.get(kv[0][1], 99))):
             order = orders[job]
@@ -955,7 +967,7 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                 reasons.append('未发货')
             if uninv > tol:
                 reasons.append('未开票')
-            if t == '验收款' and batch_unacc.get(batch, 0) > 0:
+            if t == '验收款' and a.get('unaccepted'):
                 reasons.append('未验收')
             if warranty_missing:
                 reasons.append('质保期未设置')
@@ -1006,7 +1018,9 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
                          '未回收原因': '；'.join(reasons),
                          'recv': received, 'tail': tail, 'unacc': 1 if '未验收' in reasons else 0,
                          'warn_exempt': 1 if pend else 0, 'override_cents': override_cents,
-                         'static': False, 'raw_batch': batch,
+                         'static': t == '验收款' and batch in mixed,
+                         '覆盖製造番号': '、'.join(a['serials']),
+                         'raw_batch': batch,
                          'inv_dt': inv_date, 'due_dt': due,
                          '_warranty_end': warranty_end if uses_warranty else None,
                          '_warranty_pending': warranty_missing,

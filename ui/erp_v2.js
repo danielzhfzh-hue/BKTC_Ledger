@@ -743,7 +743,9 @@
       const overdue = Number(row.days) < 0;
       return '<div class="erp-finance-row" data-job="' + esc(row.job) + '">' +
         '<button class="erp-text-button erp-job" data-job="' + esc(row.job) + '">' + esc(row.job) + '</button><span>' + esc(row.customer) + '</span><span>' + esc(row["款类"] || "—") +
-        '</span><span>' + esc(row["批次"] || "—") + '</span><span class="amount">' + money(row.amount, row.currency) +
+        '</span><span>' + esc(row["批次"] || "—") +
+        (row["款类"] === "验收款" && row["覆盖製造番号"] ? '<small title="' + esc(row["覆盖製造番号"]) + '">' +
+          esc(row["开票日期"] ? "开票 " + row["开票日期"] : "未开票") + '</small>' : '') + '</span><span class="amount">' + money(row.amount, row.currency) +
         '</span><span class="' + (overdue ? "overdue" : "") + '">' + esc((row.days === null && row.due_date && !row.overdue_adjusted ? "暂定 " : "") + (row.due_date || "待确认")) +
         (row.overdue_adjusted ? ' · <span title="' + esc(row["未回收原因"]) + '">手动不逾期</span>' :
           row.days === null ? '<small>' + esc(row["未回收原因"]) + '</small>' +

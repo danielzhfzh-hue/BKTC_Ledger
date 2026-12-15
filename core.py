@@ -680,7 +680,7 @@ def unpaid_report_rows(data, rules=None, *, already_derived=False, as_of=None, r
     )
     public_fields = [
         "客户", "JOB No", "批次", "款类", "预警等级", "开票日期",
-        "预定回收日期", "未回收金额", "未回收原因",
+        "预定回收日期", "未回收金额", "未回收原因", "覆盖製造番号",
     ]
     return [{field: row.get(field) for field in public_fields} for row in rows]
 

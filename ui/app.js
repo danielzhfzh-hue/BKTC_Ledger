@@ -2,7 +2,15 @@
 
 const state = {
   storePath: "", xlsxPath: "", xlsxExists: false, data: null, schema: null,
-  tab: "摘要", dirty: false, selection: new Set(), anchor: null,
+  tab: "摘要", _dirty: false,
+  get dirty() { return this._dirty; },
+  set dirty(value) {
+    this._dirty = value;
+    const button = document.getElementById("quickSave");
+    button.disabled = !this.data;
+    button.textContent = value ? "未保存 · 保存数据库" : "保存数据库";
+    button.classList.toggle("pending-save", value);
+  }, selection: new Set(), anchor: null,
   filter: "", colFilters: {}, sortBy: {}, rules: {}, jobFilter: null,
   customerFilter: null,
   version: "?", update: null, databaseInfo: null,
@@ -2456,6 +2464,14 @@ $("btnSave").addEventListener("click", async () => {
   await saveCurrent(false);
 });
 
+$("quickSave").onclick = () => $("btnSave").click();
+document.addEventListener("keydown", event => {
+  if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
+  event.preventDefault();
+  if (state.tab === "报价单" || document.querySelector("dialog[open], .modal:not(.hidden)")) return;
+  document.activeElement?.blur();
+  $("quickSave").click();
+});
 $("btnGenerate").addEventListener("click", async () => {
   if (state._saving) { toast("正在保存，请完成后再导出台账", "error"); return; }
   state._saving = true;

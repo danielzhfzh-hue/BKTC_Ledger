@@ -1118,3 +1118,4 @@ main { scrollbar-gutter: stable; }
   .tail-total { padding: 9px 8px; }
   .tail-content :is(th,td) { padding: 8px 5px; }
 }
+#quickSave.pending-save { background:#fff1d6; color:#914400; border-color:#dfae60; }

@@ -2396,8 +2396,7 @@ document.querySelectorAll(".tab").forEach((b) =>
   b.addEventListener("click", () => switchTab(b.dataset.tab)));
 
 async function call(name, ...args) {
-  if (!window.pywebview?.api?.[name]) throw new Error("后端不可用：" + name);
-  return window.pywebview.api[name](...args);
+  return window.ledgerCall(name, args);
 }
 
 function applyBackendState(r) {
@@ -2849,7 +2848,7 @@ async function refresh(store) {
   if (r.migration) toast("JSON 已无损迁移；原文件保留不动", "ok");
 }
 
-window.addEventListener("pywebviewready", async () => {
+async function startLedger(desktop) {
   try {
     const r = await call("load_state", null);
     applyBackendState(r);
@@ -2862,11 +2861,13 @@ window.addEventListener("pywebviewready", async () => {
       r.config_warning ? "error" : "");
     if (r.config_warning) toast(r.config_warning, "error");
     if (r.migration) toast("JSON 已无损迁移；原文件保留不动", "ok");
-    await showUpdateResult();
+    window.ledgerWebVersion = r.web_version;
+    $("webVersion").textContent = "界面 v" + r.web_version;
+    if (desktop) await showUpdateResult();
   } catch (err) {
     setStatus("加载失败：" + err, "error");
   }
-});
+}
 
 window.addEventListener("beforeunload", (e) => {
   if (!state.dirty && !state.quoteDirty) return;

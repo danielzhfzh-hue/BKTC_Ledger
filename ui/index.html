@@ -421,6 +421,9 @@
       <table class="settings">
         <thead><tr><th style="width:120px">项目</th><th>当前</th><th style="width:220px">操作</th></tr></thead>
         <tbody>
+          <tr><td>本地网页<br><small id="webVersion"></small></td>
+              <td id="hybridInfo"></td><td><button id="openBrowser" class="primary" hidden>浏览器打开</button>
+              <button id="webUpdate" hidden>检查界面更新</button></td></tr>
           <tr><td>数据操作</td>
               <td><span class="path-chip" title="本地 SQLite 关系数据库"><i></i>数据库 <b id="badgeStore" class="no">未连接</b></span>
                 <span class="path-chip" title="从数据库导出的 Excel 台账"><i></i>台账 <b id="badgeXlsx" class="no">未生成</b></span></td>
@@ -734,6 +737,7 @@
 
 <div id="toast" class="toast hidden"></div>
 
+<script src="bridge.js"></script>
 <script src="app.js"></script>
 <script src="residuals.js"></script>
 <script src="erp_v2.js"></script>

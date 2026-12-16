@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-__version__ = "1.15.11"
+__version__ = "1.16.0"
 APP_DISPLAY_NAME = "上海康肯销售订单管理系统"
 REPO = "danielzhfzh-hue/BKTC_Ledger"
 CANONICAL_PROJECT_ROOT = "/Users/danielzhu/projects/订单整理/BKTC_Ledger"
@@ -1168,7 +1168,7 @@ class Api:
         return True
 
 
-def main():
+def main(preview_root=None):
     ap = argparse.ArgumentParser(description=APP_DISPLAY_NAME)
     ap.add_argument("--database",
                     help="SQLite 数据库路径")
@@ -1182,7 +1182,7 @@ def main():
     if args.apply_update:
         raise SystemExit(updater.run_helper(args.apply_update))
 
-    config_path = _default_config_path()
+    config_path = str(preview_root / "config.json") if preview_root else _default_config_path()
     config = _load_config(config_path)
     if IS_FROZEN:
         executable = Path(sys.executable).resolve()
@@ -1202,7 +1202,9 @@ def main():
     application_dir = (
         _application_install_dir() if os.name == "nt" and IS_FROZEN else None
     )
-    if explicit_data_path:
+    if preview_root:
+        data_path = str(preview_root / "preview.db")
+    elif explicit_data_path:
         data_path = explicit_data_path
     elif application_dir:
         configured_path = config.get("database_path")
@@ -1218,7 +1220,8 @@ def main():
                     return
     else:
         data_path = config.get("database_path") or DEFAULT_DATABASE
-    data_path = _prefer_canonical_mac_data(data_path, "BKTC_Ledger.db")
+    if not preview_root:
+        data_path = _prefer_canonical_mac_data(data_path, "BKTC_Ledger.db")
     data_path = _resolve_windows_database_path(data_path)
     legacy_json = DEFAULT_LEGACY_JSON if data_path == DEFAULT_DATABASE else None
     api = Api(
@@ -1228,16 +1231,14 @@ def main():
         update_result_file=args.update_result_file,
         application_dir=application_dir,
     )
-    webview.create_window(
-        APP_DISPLAY_NAME,
-        os.path.join(APP_DIR, "ui", "index.html"),
-        js_api=api,
-        width=1440,
-        height=900,
-        min_size=(1100, 680),
-        text_select=True,
-    )
-    webview.start(debug=args.debug)
+    from hybrid import LedgerService
+    cache = Path(config_path).parent / "hybrid-v1" / "web.json"
+    with LedgerService(api, Path(APP_DIR) / "ui", cache, __version__, preview=bool(preview_root)) as service:
+        webview.create_window(
+            APP_DISPLAY_NAME + (" · 测试副本" if preview_root else " · 开发版"), service.url(desktop=True),
+            width=1440, height=900, min_size=(1100, 680), text_select=True,
+        )
+        webview.start(debug=args.debug)
 
 
 if __name__ == "__main__":

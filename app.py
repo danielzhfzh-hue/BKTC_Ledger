@@ -896,9 +896,6 @@ class Api:
         raw_name = f"搬入依頼書_{merged['job_no']}_{merged['batch']}_{merged.get('move_in_date') or '未定'}"
         safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", raw_name).strip(" .")
         safe_name = safe_name[:150] or "搬入依頼書"
-        if stamp:
-            safe_name += "_已盖章_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        options = {"stamp": stamp} if stamp else {}
         path = os.path.join(download_dir, safe_name + ".xlsx")
         try:
             move_in_request.export_xlsx(merged, path)

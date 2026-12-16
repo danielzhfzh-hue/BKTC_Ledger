@@ -3,6 +3,7 @@
 (function () {
   const STORAGE_KEY = "bktcLedgerLanguage";
   const EXACT = {
+    "切换老版 UI": "旧 UI に切替", "切换新版 UI": "新 UI に切替", "业务导航": "業務ナビ",
     "尾差处理": "端数処理",
     "处理尾差": "端数を処理",
     "查看记录": "履歴を見る",

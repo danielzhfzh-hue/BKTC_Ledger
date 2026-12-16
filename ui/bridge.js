@@ -1,5 +1,22 @@
 "use strict";
 (() => {
+  const themeKey = "ledger.appearance";
+  const toggle = document.getElementById("themeSwitch");
+  function applyTheme(theme) {
+    const blue = theme === "classic";
+    document.documentElement.classList.toggle("classic", blue);
+    toggle.setAttribute("aria-pressed", String(blue));
+    toggle.querySelector("span").textContent = blue ? "切换新版 UI" : "切换老版 UI";
+  }
+  applyTheme(localStorage.getItem(themeKey));
+  toggle.onclick = () => {
+    const next = document.documentElement.classList.contains("classic") ? "modern" : "classic";
+    localStorage.setItem(themeKey, next);
+    applyTheme(next);
+  };
+  window.addEventListener("storage", event => {
+    if (event.key === themeKey) applyTheme(event.newValue);
+  });
   const key = location.hash.slice(1) || localStorage.getItem("ledgerBrowser") || sessionStorage.getItem("ledgerAccess") || "";
   if (location.hash) history.replaceState(null, "", "/");
   let token;

@@ -214,7 +214,8 @@
               <button id="btnQuoteSave" class="primary">保存报价</button>
               <button id="btnQuoteDelete" class="danger">删除报价</button>
               <button id="btnQuoteTemplate">从模板创建</button>
-              <button id="btnQuoteExport" class="accent">导出 XLSX</button>
+              <button id="btnQuoteExport">导出 XLSX</button>
+              <button id="btnQuoteSeal" class="accent hidden">盖章导出</button>
             </div>
           </div>
 
@@ -288,7 +289,7 @@
           <tr><td>新建订单</td><td>订单中心 →「＋ 新建订单」</td>
               <td>一次填写订单头、设备、发货和付款条件，自动建立六表关联与稳定记录 ID；比逐表添加更可靠。</td></tr>
           <tr><td>制作报价单</td><td>报价单页「＋ 新建」</td>
-              <td>报价单可独立建立，也可从模板复制；保存后才能从数据库导出标准报价 XLSX。</td></tr>
+              <td>报价单可独立建立，也可从模板复制；保存后可导出标准 XLSX，或选择「盖章导出」预览印章并生成单独的盖章副本。</td></tr>
           <tr><td>查询历史价格</td><td>报价明细行「历史报价」</td>
               <td>填写客户时按“客户＋型号”查找；客户留空时也可只按型号查找历史价格；当前正在编辑的报价不会重复计入。</td></tr>
           <tr><td>修改订单</td><td>订单中心 → 选中订单 →「编辑订单」</td>
@@ -735,6 +736,37 @@
 
 <div id="toast" class="toast hidden"></div>
 
+<dialog id="sealDialog" aria-labelledby="sealHeading">
+  <div class="seal-head"><div><h2 id="sealHeading">报价单盖章</h2><small id="sealSummary"></small></div>
+    <button id="sealImport">载入本机印章助手设置</button></div>
+  <div class="seal-body">
+    <fieldset id="sealFields">
+      <label>姓名<input id="sealName" maxlength="24" autocomplete="off"></label>
+      <label>部门<input id="sealDept" maxlength="24" autocomplete="off"></label>
+      <label>印章日期<input type="date" id="sealDate" data-date-enhanced="native"></label>
+      <label>盖章位置<select id="sealPosition"><option value="signature">末尾落款上方</option><option value="header">首页右上角</option></select></label>
+      <div class="seal-checks"><label><input type="checkbox" id="sealShowDept">显示部门</label>
+        <label><input type="checkbox" id="sealShowDate">显示日期</label>
+        <label><input type="checkbox" id="sealDouble">双线框</label></div>
+      <label>印章形状<select id="sealShape"><option value="circle">圆章</option><option value="square">方章</option></select></label>
+      <label>尺寸 (mm)<input type="number" min="5" max="30" step="0.5" id="sealSize"></label>
+      <details><summary>颜色、字体与清晰度</summary>
+        <div class="seal-extra">
+          <label>颜色<input type="color" id="sealColor"></label>
+          <label>线宽 (mm)<input type="number" min="0.1" max="2" step="0.1" id="sealLine"></label>
+          <label>日期格式<select id="sealEra"><option value="西暦">公历</option><option value="和暦">和历</option></select></label>
+          <label>清晰度<select id="sealDpi"><option>150</option><option>300</option><option>600</option><option>1200</option></select></label>
+          <div class="seal-checks"><label><input type="checkbox" id="sealBold">粗体</label>
+            <label><input type="checkbox" id="sealItalic">斜体</label></div>
+        </div>
+      </details>
+    </fieldset>
+    <div class="seal-preview"><small>印章预览</small><div><img id="sealImage" alt="印章预览" hidden></div>
+      <strong id="sealPlacement"></strong><span id="sealInfo" role="status"></span>
+      <small>印章作为透明图片嵌入 Excel，可被提取或移除。请确认姓名、日期和使用权限。</small></div>
+  </div>
+  <div class="seal-foot"><button id="sealCancel">取消</button><button id="sealConfirm" class="primary" disabled>确认盖章并导出 XLSX</button></div>
+</dialog>
 <script src="bridge.js"></script>
 <script src="app.js"></script>
 <script src="residuals.js"></script>

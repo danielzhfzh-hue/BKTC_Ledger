@@ -2731,6 +2731,7 @@ async function startLedger() {
       r.config_warning ? "error" : "");
     if (r.config_warning) toast(r.config_warning, "error");
     if (r.migration) toast("JSON 已无损迁移；原文件保留不动", "ok");
+    $("btnQuoteSeal").classList.toggle("hidden", !r.quotation_seal);
     window.ledgerWebVersion = r.web_version;
     $("webVersion").textContent = "界面 v" + r.web_version;
     $("versionPair").textContent = "网页 " + r.web_version + "  ·  服务 " + r.version;
@@ -3081,18 +3082,127 @@ async function saveQuotation(silent = false) {
   }
 }
 
-async function exportQuotation() {
+const sealDialog = $("sealDialog");
+let sealSequence = 0, sealTimer, sealTicket, sealQuote, sealFont, sealBusy = false;
+function sealValues() {
+  return {
+    name: $("sealName").value.trim(), department: $("sealDept").value.trim(),
+    date: $("sealDate").value, position: $("sealPosition").value, shape: $("sealShape").value,
+    show_date: $("sealShowDate").checked, show_dept: $("sealShowDept").checked,
+    diameter_mm: Number($("sealSize").value), line_width_mm: Number($("sealLine").value) * 10,
+    double_circle: $("sealDouble").checked, bold: $("sealBold").checked, italic: $("sealItalic").checked,
+    era: $("sealEra").value, dpi: Number($("sealDpi").value), font: sealFont,
+    color: $("sealColor").value.slice(1).match(/../g).map(hex => parseInt(hex,16))
+  };
+}
+function populateSeal(profile) {
+  $("sealName").value = profile.name || "";
+  $("sealDept").value = profile.department || "";
+  $("sealDate").value = profile.date || sealQuote.quote_date || quoteToday();
+  $("sealShowDate").checked = profile.show_date !== false;
+  $("sealShowDept").checked = profile.show_dept !== false;
+  $("sealDouble").checked = profile.double_circle !== false;
+  $("sealShape").value = profile.shape || "circle";
+  $("sealSize").value = profile.diameter_mm || 15;
+  $("sealLine").value = (profile.line_width_mm || 2) / 10;
+  $("sealEra").value = profile.era || "西暦";
+  $("sealDpi").value = profile.dpi || 600;
+  $("sealColor").value = "#" + (profile.color || [192,0,0]).map(n => n.toString(16).padStart(2,"0")).join("");
+  $("sealBold").checked = !!profile.bold;
+  $("sealItalic").checked = !!profile.italic;
+  sealFont = profile.font || "";
+  refreshSeal();
+}
+function refreshSeal() {
+  const seq = ++sealSequence;
+  clearTimeout(sealTimer);
+  sealTicket = null;
+  $("sealConfirm").disabled = true;
+  $("sealImage").hidden = true;
+  const values = sealValues();
+  $("sealDept").disabled = !values.show_dept;
+  $("sealEra").disabled = $("sealDate").disabled = !values.show_date;
+  $("sealPlacement").textContent = $("sealPosition").selectedOptions[0].textContent + " · " + values.diameter_mm + " mm";
+  $("sealInfo").textContent = "正在生成预览…";
+  sealTimer = setTimeout(async () => {
+    try {
+      const result = await call("preview_quotation_seal", sealQuote.quote_id, sealQuote.updated_at, values);
+      if (seq !== sealSequence) return;
+      const img = $("sealImage");
+      img.src = "data:image/png;base64," + result.png;
+      await img.decode();
+      if (seq !== sealSequence) return;
+      img.hidden = false;
+      sealTicket = result.ticket;
+      $("sealInfo").textContent = values.show_date && values.date !== sealQuote.quote_date ? "印章日期与报价日期不同" : "";
+      $("sealConfirm").disabled = false;
+    } catch(err) {
+      if (seq === sealSequence) $("sealInfo").textContent = String(err);
+    }
+  }, 180);
+}
+$("sealFields").addEventListener("input", refreshSeal);
+$("sealImport").onclick = async () => {
+  const seq = sealSequence;
+  try {
+    const profile = await call("seal_profile");
+    if (seq === sealSequence) populateSeal(profile);
+  } catch(err) {
+    if (seq === sealSequence) $("sealInfo").textContent = String(err);
+  }
+};
+$("sealCancel").onclick = () => sealDialog.close();
+sealDialog.oncancel = e => { if (sealBusy) e.preventDefault(); };
+sealDialog.onclose = () => {
+  ++sealSequence;
+  clearTimeout(sealTimer);
+  sealTicket = sealQuote = null;
+  $("sealImage").removeAttribute("src");
+};
+$("sealConfirm").onclick = async () => {
+  if (!sealTicket || sealBusy) return;
+  if (state.quoteDirty || sealQuote !== state.currentQuotation) {
+    $("sealInfo").textContent = "报价已变更，请关闭后重新预览";
+    return;
+  }
+  sealBusy = true;
+  $("sealConfirm").disabled = $("sealImport").disabled = $("sealCancel").disabled = $("sealFields").disabled = true;
+  try {
+    await finishQuoteExport(sealQuote.quote_id, sealTicket);
+    sealDialog.close();
+  } catch(err) {
+    $("sealInfo").textContent = String(err);
+    $("sealConfirm").disabled = false;
+  } finally {
+    sealBusy = false;
+    $("sealImport").disabled = $("sealCancel").disabled = $("sealFields").disabled = false;
+  }
+};
+async function finishQuoteExport(id, ticket) {
+  setStatus("正在生成标准报价单 XLSX…");
+  const result = await call("export_quotation", id, ...(ticket ? [ticket] : []));
+  setStatus(`报价单已导出：${result.path}${result.notice ? "；" + result.notice : ""}`);
+  toast(result.notice || (ticket ? "已生成盖章报价单" : "报价单已导出到 Downloads/报价单"), "ok");
+  await call("open_path", result.path);
+}
+
+async function exportQuotation(withSeal = false) {
   if (!state.currentQuotation) return;
   if (state.quoteDirty || !state.currentQuotation.quote_id) {
     if (!confirm("导出只使用数据库中的已保存版本。是否先保存当前报价再导出？")) return;
     if (!await saveQuotation(true)) return;
   }
+  if (withSeal) {
+    sealQuote = state.currentQuotation;
+    $("sealSummary").textContent = [sealQuote.quote_no, sealQuote.customer, sealQuote.issuer_name].filter(Boolean).join(" · ");
+    $("sealPosition").value = "signature";
+    $("sealFields").querySelector("details").open = false;
+    populateSeal({name: sealQuote.salesperson, department: "营业部"});
+    sealDialog.showModal();
+    return;
+  }
   try {
-    setStatus("正在生成标准报价单 XLSX…");
-    const result = await call("export_quotation", state.currentQuotation.quote_id);
-    setStatus(`报价单已导出：${result.path}${result.notice ? `；${result.notice}` : ""}`);
-    toast(result.notice || "报价单已导出到 Downloads/报价单", "ok");
-    await call("open_path", result.path);
+    await finishQuoteExport(state.currentQuotation.quote_id);
   } catch (error) {
     setStatus(String(error), "error");
     toast(String(error), "error");
@@ -3133,7 +3243,8 @@ function closeQuoteHistory() {
 $("btnQuoteNew").addEventListener("click", newQuotation);
 $("btnQuoteEmptyNew").addEventListener("click", newQuotation);
 $("btnQuoteSave").addEventListener("click", () => saveQuotation(false));
-$("btnQuoteExport").addEventListener("click", exportQuotation);
+$("btnQuoteExport").addEventListener("click", () => exportQuotation());
+$("btnQuoteSeal").addEventListener("click", () => exportQuotation(true));
 $("btnQuoteDelete").addEventListener("click", async () => {
   if (state._quoteSaving) return toast("正在保存报价单，请稍后再删除", "error");
   if (!state.currentQuotation?.quote_id) return toast("当前报价尚未保存，无需删除", "error");

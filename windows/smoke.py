@@ -35,7 +35,7 @@ def rpc(token, method, args=None):
         return json.load(response)["value"]
 
 
-def wait_ready(version="1.16.6"):
+def wait_ready(version="1.16.7"):
     for i in range(35):
         try:
             with urllib.request.urlopen(origin, timeout=.4) as response:
@@ -72,11 +72,11 @@ def auto():
 
 
 try:
-    previous = Path("previous/LedgerWeb-1.16.5-Windows-x64-Setup.exe")
+    previous = Path("previous/installer/LedgerWeb-1.16.6-Windows-x64-Setup.exe")
     if previous.exists():
-        assert hashlib.sha256(previous.read_bytes()).hexdigest() == "166f24562698dbe81692a1b6c662da8f452a00ed75125d045a8ead095aec6931"
+        assert hashlib.sha256(previous.read_bytes()).hexdigest() == "c8a2087ace475ef212708618b60184f323f7cdcfe669890e66e1761b0a2d198a"
         subprocess.run([str(previous), *flags], check=True, timeout=100)
-        token, old = wait_ready("1.16.5")
+        token, old = wait_ready("1.16.6")
         rpc(token, "set_operator_name", ["Upgrade-check"])
         stop(token)
     start = time.monotonic()
@@ -88,7 +88,7 @@ try:
     token, state = wait_ready()
     if previous.exists():
         assert state["operator_name"] == "Upgrade-check" and old["database_path"] == state["database_path"]
-        print("In-place upgrade from 1.16.5 OK, profile, database path and browser credential retained")
+        print("In-place upgrade from 1.16.6 OK, profile, database path and browser credential retained")
     print("Install and first load seconds", time.monotonic() - start)
     db = Path(state["database_path"])
     rpc(token, "set_operator_name", ["CI-user"])

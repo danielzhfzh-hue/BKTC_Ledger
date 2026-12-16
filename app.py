@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """上海康肯营业管理系统（本地网页服务，macOS / Windows 通用）。"""
 import argparse
+import base64
 import csv
 import errno
 import getpass
@@ -22,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-__version__ = "1.16.6"
+__version__ = "1.16.7"
 APP_DISPLAY_NAME = "上海康肯营业管理系统"
 REPO = "danielzhfzh-hue/BKTC_Ledger"
 CANONICAL_PROJECT_ROOT = "/Users/danielzhu/projects/订单整理/BKTC_Ledger"
@@ -37,6 +38,7 @@ import erp_store  # noqa: E402
 import order_ops  # noqa: E402
 import move_in_request  # noqa: E402
 import quotation as quotation_export  # noqa: E402
+import quotation_seal
 import updater  # noqa: E402
 import update_feed  # noqa: E402
 import webbrowser
@@ -750,17 +752,39 @@ class Api:
         self.database_revision = result["revision"]
         return result
 
-    def export_quotation(self, quote_id):
+    def seal_profile(self):
+        return quotation_seal.assistant_profile()
+
+    def preview_quotation_seal(self, quote_id, updated_at, settings):
+        self._seal_preview = None
+        quote = database.get_quotation(self.database_path, quote_id)
+        if quote["updated_at"] != updated_at:
+            raise ValueError("报价已修改，请重新打开后再盖章")
+        stamp = quotation_seal.render(settings)
+        ticket = secrets.token_urlsafe(24)
+        self._seal_preview = (ticket, quote, stamp)
+        return {"ticket": ticket, "png": base64.b64encode(stamp[0]).decode("ascii")}
+
+    def export_quotation(self, quote_id, ticket=None):
         quotation = database.get_quotation(self.database_path, quote_id)
+        stamp = None
+        if ticket is not None:
+            preview = getattr(self, "_seal_preview", None)
+            if not preview or ticket != preview[0] or quotation != preview[1]:
+                raise ValueError("报价或印章已变更，请重新预览后再盖章")
+            stamp = preview[2]
         download_dir = os.path.join(os.path.expanduser("~"), "Downloads", "报价单")
         os.makedirs(download_dir, exist_ok=True)
         raw_name = f"报价单_{quotation['quote_no']}_{quotation['customer']}"
         safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", raw_name).strip(" .")
         safe_name = safe_name[:120] or "报价单"
+        if stamp:
+            safe_name += "_已盖章_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        options = {"stamp": stamp} if stamp else {}
         path = os.path.join(download_dir, safe_name + ".xlsx")
         notice = ""
         try:
-            quotation_export.export_quotation_xlsx(quotation, path)
+            quotation_export.export_quotation_xlsx(quotation, path, **options)
         except OSError as exc:
             if not _is_write_permission_error(exc):
                 raise
@@ -768,8 +792,10 @@ class Api:
                 download_dir,
                 f"{safe_name}_{time.strftime('%Y%m%d_%H%M%S')}.xlsx",
             )
-            quotation_export.export_quotation_xlsx(quotation, path)
+            quotation_export.export_quotation_xlsx(quotation, path, **options)
             notice = "标准报价文件可能正被占用，已改用带时间戳文件"
+        if stamp:
+            self._seal_preview = None
         return {
             "ok": True, "path": path, "quote_id": quotation["quote_id"],
             "quote_no": quotation["quote_no"], "notice": notice,
@@ -870,6 +896,9 @@ class Api:
         raw_name = f"搬入依頼書_{merged['job_no']}_{merged['batch']}_{merged.get('move_in_date') or '未定'}"
         safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", raw_name).strip(" .")
         safe_name = safe_name[:150] or "搬入依頼書"
+        if stamp:
+            safe_name += "_已盖章_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        options = {"stamp": stamp} if stamp else {}
         path = os.path.join(download_dir, safe_name + ".xlsx")
         try:
             move_in_request.export_xlsx(merged, path)

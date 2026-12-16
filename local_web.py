@@ -20,7 +20,7 @@ BUSINESS = frozenset("""
 load_state save_data process_residuals get_financial_coverage generate get_unpaid_rows
 get_erp_workspace list_master_data save_master_record list_work_items save_work_item
 complete_work_item list_quotations get_quotation suggest_quotation_number quotation_defaults
-quotation_history quotation_options save_quotation delete_quotation export_quotation
+quotation_history quotation_options save_quotation delete_quotation export_quotation seal_profile preview_quotation_seal
 export_xlsx export_order_csv get_move_in_request_defaults export_move_in_request
 get_audit_events export_audit set_operator_name
 """.split())
@@ -122,6 +122,7 @@ class Page:
                 raise ValueError("加载时其他窗口保存了修改，请刷新页面")
             self.loaded = True
             result["web_version"] = service.assets.version
+            result["quotation_seal"] = True
         if name == "confirm_editable_import" and self.upload:
             self.upload.cleanup()
             self.upload = None

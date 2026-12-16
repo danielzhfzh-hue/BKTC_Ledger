@@ -248,14 +248,17 @@ def build_quotation_workbook(quote):
     wb.calculation.forceFullCalc = True
     wb.calculation.calcMode = "auto"
     wb.properties.title = f"Quotation {quote.get('quote_no', '')}"
-    wb.properties.creator = "上海康肯销售订单管理系统"
+    wb.properties.creator = "上海康肯营业管理系统"
     return wb
 
 
-def export_quotation_xlsx(quote, path):
+def export_quotation_xlsx(quote, path, *, stamp=None):
     path = os.path.abspath(os.fspath(path))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     workbook = build_quotation_workbook(quote)
+    if stamp is not None:
+        from quotation_seal import embed
+        embed(workbook.active, workbook.active.max_row, stamp)
     fd, temporary = tempfile.mkstemp(
         prefix=".quotation-", suffix=".xlsx", dir=os.path.dirname(path)
     )

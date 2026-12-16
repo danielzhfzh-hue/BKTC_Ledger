@@ -1240,3 +1240,31 @@ main { scrollbar-gutter: stable; }
 #updatePanel progress {width:100%;accent-color:#21529c;margin-bottom:18px}
 #updatePanel div {display:flex;gap:10px;justify-content:flex-end}
 #updatePanel [hidden],#stopWeb[hidden] {display:none!important}
+
+.quote-actions {flex-wrap:wrap;justify-content:flex-end}
+#sealDialog {padding:0;border:1px solid var(--line);border-radius:16px;color:var(--ink);width:min(710px,94vw);max-height:92vh;box-shadow:0 20px 80px #0b263f40}
+#sealDialog::backdrop {background:#10263e66}
+.seal-head,.seal-foot {display:flex;align-items:center;gap:12px;padding:18px 22px}
+.seal-head {justify-content:space-between;border-bottom:1px solid var(--line)}
+.seal-head button {flex:none}
+.seal-head h2 {font-size:18px;margin:0 0 6px}
+#sealDialog small {color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
+.seal-body {display:grid;grid-template-columns:1.4fr 1fr;gap:22px;padding:20px 22px}
+#sealFields,.seal-extra {display:grid;grid-template-columns:1fr 1fr;align-content:start;gap:14px;border:none;padding:0;margin:0;min-width:0}
+#sealFields label {display:grid;gap:6px;font-size:13px;font-weight:500;min-width:0}
+#sealFields :is(input:not([type=checkbox]),select) {width:100%;min-width:0;height:34px;border:1px solid var(--line);border-radius:6px;padding:5px 8px;color:var(--ink);background:white}
+#sealFields :disabled {opacity:.5}
+#sealFields :is(details,.seal-checks) {grid-column:1/-1}
+#sealFields summary {cursor:pointer;font-size:13px;color:var(--brand);padding-top:6px}
+.seal-extra {margin-top:12px}
+.seal-checks,#sealFields .seal-checks label {display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+.seal-checks {gap:14px}
+.seal-checks input {accent-color:var(--brand);margin:0}
+.seal-preview {padding:16px;background:var(--panel-soft);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.seal-preview div {height:136px;display:grid;place-items:center}
+#sealImage {width:132px;height:132px}
+.seal-preview strong {font-size:13px}
+#sealInfo {color:#a34a14;font-size:12px;overflow-wrap:anywhere}
+#sealInfo:empty {display:none}
+.seal-foot {border-top:1px solid var(--line);justify-content:flex-end;padding-block:14px}
+@media(max-width:650px){.seal-body{grid-template-columns:1fr}}

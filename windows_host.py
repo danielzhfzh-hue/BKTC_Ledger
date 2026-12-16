@@ -148,7 +148,7 @@ def run_host(root, args):
         item("登录时启动", lambda: autorun(not autorun()), checked=lambda _: autorun()),
         item("撤销浏览器授权", revoke),
         item("查看运行日志", lambda: os.startfile(str(root / "service.log"))),
-        item("重启服务", lambda: quit_host(True)), item("退出服务", quit_host)))
+        item("重启服务", lambda: quit_host(True)), item("退出服务", lambda: quit_host(False))))
     def supervise():
         try:
             while not server.stop.wait(1):

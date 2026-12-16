@@ -35,7 +35,7 @@ def rpc(token, method, args=None):
         return json.load(response)["value"]
 
 
-def wait_ready(version="1.16.4"):
+def wait_ready(version="1.16.5"):
     for i in range(35):
         try:
             with urllib.request.urlopen(origin, timeout=.4) as response:

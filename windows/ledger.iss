@@ -1,4 +1,4 @@
-#define Version "1.16.4"
+#define Version "1.16.5"
 [Setup]
 AppId=BKTC.LedgerWeb.Windows
 AppName=Ledger Web

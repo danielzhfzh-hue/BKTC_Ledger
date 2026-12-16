@@ -262,13 +262,24 @@ def derive(data, *, as_of=None):
     for payment in data["回款记录"]:
         payments_by_job.setdefault(s(payment["JOB No"]), []).append(payment)
 
-    def covered_devices(record, job_devices):
-        return [d for d in job_devices
-                if s(d.get("是否无偿")) != "是"
-                and cov_match(record, s(d.get("製造番号")), s(d.get("发货批次")))]
+    # Scoped to this derivation so edits never reuse an earlier device selection.
+    billable = {
+        job: [(d, s(d.get("製造番号")), s(d.get("发货批次")))
+              for d in devices if s(d.get("是否无偿")) != "是"]
+        for job, devices in devs_by_job.items()
+    }
+    coverage = {}
 
-    def warranty_end_info(record, job_devices):
-        covered = covered_devices(record, job_devices)
+    def covered_devices(record):
+        job = s(record["JOB No"])
+        key = (job, s(record["覆盖製造番号"]), s(record["覆盖批次"]))
+        if key not in coverage:
+            coverage[key] = [d for d, serial, batch in billable.get(job, ())
+                             if cov_match(record, serial, batch)]
+        return coverage[key]
+
+    def warranty_end_info(record):
+        covered = covered_devices(record)
         if not covered:
             return None, True
         ends = []
@@ -294,7 +305,7 @@ def derive(data, *, as_of=None):
         term = terms_by_job_kind.get(job, {}).get(kind)
         trigger = s(term.get("触发条件")) if term else ""
         if trigger in {"验收后", "验收合格后", "货到签收后", "合同生效后"}:
-            covered = covered_devices(inv, devs_by_job.get(job, []))
+            covered = covered_devices(inv)
             if trigger == "合同生效后":
                 dates = [to_dt(contract_date_by_job.get(job))]
             else:
@@ -308,12 +319,12 @@ def derive(data, *, as_of=None):
         uses_warranty, _ = warranty_term_settings(kind, term)
         if not uses_warranty:
             continue
-        warranty_end, missing = warranty_end_info(inv, devs_by_job.get(job, []))
+        warranty_end, missing = warranty_end_info(inv)
         due = warranty_due_date(kind, term, warranty_end) if not missing else None
         inv["应收回款日"] = due.strftime("%Y-%m-%d") if due else ""
 
-    def allocated_amount(record, selected_devices, job_devices):
-        all_covered = covered_devices(record, job_devices)
+    def allocated_amount(record, selected_devices):
+        all_covered = covered_devices(record)
         total_price = sum(num(d.get("未税单价")) or 0 for d in all_covered)
         selected_price = sum(num(d.get("未税单价")) or 0 for d in selected_devices
                              if d in all_covered)
@@ -335,10 +346,10 @@ def derive(data, *, as_of=None):
                       if kind == "全额" or s(p["款类"]) == kind]
         related_invoices = [other for other in invoices_by_job.get(job, [])
                             if s(other["款类"]) == kind]
-        invoice_devices = covered_devices(inv, job_devices)
+        invoice_devices = covered_devices(inv)
         if job_devices:
-            paid = sum(allocated_amount(p, invoice_devices, job_devices) for p in candidates)
-            invoiced = sum(allocated_amount(other, invoice_devices, job_devices)
+            paid = sum(allocated_amount(p, invoice_devices) for p in candidates)
+            invoiced = sum(allocated_amount(other, invoice_devices)
                            for other in related_invoices)
         else:
             paid = sum(num(p.get("含税金额")) or 0 for p in candidates)
@@ -376,7 +387,7 @@ def derive(data, *, as_of=None):
                       if s(inv["款类"]) in (kind, "全额")]
         if job_devices:
             relevant = []
-            for dev in covered_devices(payment, job_devices):
+            for dev in covered_devices(payment):
                 for inv in matching_records(candidates, s(dev["製造番号"]),
                                             s(dev["发货批次"])):
                     if inv not in relevant:
@@ -387,7 +398,7 @@ def derive(data, *, as_of=None):
         term = terms_by_job_kind.get(job, {}).get(kind)
         uses_warranty, _ = warranty_term_settings(kind, term)
         if uses_warranty:
-            warranty_end, missing = warranty_end_info(payment, job_devices)
+            warranty_end, missing = warranty_end_info(payment)
             warranty_due = warranty_due_date(kind, term, warranty_end) if not missing else None
             due = warranty_due.date() if warranty_due else None
         else:

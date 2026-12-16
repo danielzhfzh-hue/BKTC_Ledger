@@ -167,6 +167,7 @@ assert.equal(rows[1]["金额待确认项数"], 0);
         script = r'''
 const assert = require("node:assert/strict");
 const state = {data: {value: "first"}, rules: {}, tab: "工作台", storePath: "ledger.db"};
+let pendingWorkspace = null, currentView = "工作台";
 let workspaceRequest = 0, workspaceDirty = true, workspaceTimer = null, erpWorkspace = null;
 const workspaceStore = "ledger.db";
 let searchRecords, orderEvents, nextActions;
@@ -174,7 +175,7 @@ const window = {}, document = {body: {}}, $ = () => null;
 const buildSearchRecords = () => [], buildOrderEvents = () => new Map(), renderLocation = () => {};
 const clearTimeout = () => {}, setTimeout = () => 1, toast = () => {};
 let renders = 0;
-const renderDashboard = () => {renders++;}, renderOrderCenter = () => {}, renderFinance = () => {};
+const renderDashboard = () => {renders++;}, renderOrderCenter = () => {renders++;}, renderFinance = () => {renders++;};
 const pending = [], submitted = [];
 const call = async (name, data) => {submitted.push(data); return await new Promise(resolve => pending.push(resolve));};
 '''

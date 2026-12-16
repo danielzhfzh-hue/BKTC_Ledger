@@ -1,5 +1,6 @@
 """Process-local Ledger service, with separate revision state for every browser page."""
 import json
+import logging
 import hashlib
 import os
 import socket
@@ -160,8 +161,13 @@ class Handler(BaseHTTPRequestHandler):
                     srv.last_close = time.monotonic()
                     result = True
                 else:
+                    queued = time.perf_counter()
                     with page.lock:
+                        started = time.perf_counter()
                         result = page.call(name, args, srv)
+                    if name in ("load_state", "get_erp_workspace", "list_master_data"):
+                        logging.info("%s queue=%.1fms compute=%.1fms", name,
+                                     (started - queued) * 1000, (time.perf_counter() - started) * 1000)
             self.reply(200, {"value": result})
         except ConnectionError:
             return  # Navigation can close the socket before the response.

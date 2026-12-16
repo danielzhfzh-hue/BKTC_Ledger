@@ -67,7 +67,7 @@
 </nav>
 
 <main>
-  <div id="erpRefreshStatus" role="status" aria-live="polite" class="muted hidden"></div>
+  <div id="erpRefreshStatus" role="status" aria-live="polite" class="muted">正在连接本地服务…</div>
   <section id="panel-工作台" class="panel erp-dashboard">
     <div id="erpKpis" class="erp-kpis"></div>
     <div class="erp-dashboard-grid">
@@ -428,7 +428,7 @@
       <table class="settings">
         <thead><tr><th style="width:120px">项目</th><th>当前</th><th style="width:220px">操作</th></tr></thead>
         <tbody>
-          <tr><td>本地网页<br><small id="webVersion"></small></td>
+          <tr><td>本地网页<br><small id="webVersion"></small><br><small id="startupTiming"></small></td>
               <td id="webInfo">仅在本机运行</td><td><button id="webUpdate" class="primary">检查界面更新</button>
               <button id="stopWeb">停止服务</button></td></tr>
           <tr><td>数据操作</td>

@@ -2720,6 +2720,7 @@ async function refresh(store) {
 async function startLedger() {
   try {
     const r = await call("load_state", null);
+    if (window.ledgerStartup) window.ledgerStartup.loaded = performance.now();
     applyBackendState(r);
     state.dirty = false;
     renderAll();
@@ -2735,6 +2736,7 @@ async function startLedger() {
     $("versionPair").textContent = "网页 " + r.web_version + "  ·  服务 " + r.version;
 
   } catch (err) {
+    $("erpRefreshStatus").textContent = "台账加载失败";
     setStatus("加载失败：" + err, "error");
   }
 }

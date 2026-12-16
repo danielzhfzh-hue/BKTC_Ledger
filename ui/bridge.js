@@ -37,6 +37,8 @@
   window.addEventListener("DOMContentLoaded", async () => {
     try {
       const connection = await request("connect", [], key);
+      window.ledgerStartup = { connected: performance.now() };
+      $("erpRefreshStatus").textContent = "正在读取本地台账…";
       token = connection.token;
       if (connection.device) localStorage.setItem("ledgerBrowser", connection.device);
       if (!connection.resident) sessionStorage.setItem("ledgerAccess", key);

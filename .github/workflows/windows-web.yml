@@ -26,7 +26,7 @@ jobs:
       - name: Fetch verified baseline installer
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 49730710799 -n LedgerWeb-Windows-x64 -D previous
+        run: gh run download 49732694585 -n LedgerWeb-Windows-x64 -D previous
       - name: Install and verify
         run: python -u windows/smoke.py
       - uses: actions/upload-artifact@v4

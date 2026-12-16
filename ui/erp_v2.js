@@ -35,6 +35,7 @@
   let selectedDetailTab = "总览";
   let selectedFinanceBucket = "";
   let workspaceRequest = 0;
+  let pendingWorkspace = null;
   let workspaceDirty = true;
   let workspaceTimer = null;
 
@@ -89,12 +90,15 @@
       clearRelatedView();
     }
     const request = ++workspaceRequest;
+    pendingWorkspace = request;
+    const started = performance.now();
     const status = $("erpRefreshStatus");
     if (status) { status.classList.remove("hidden"); status.textContent = "正在重新计算订单、财务和待办…"; }
     const snapshot = JSON.parse(JSON.stringify({ data: state.data, rules: state.rules }));
     try {
       const result = await call("get_erp_workspace", snapshot.data, snapshot.rules);
       if (request !== workspaceRequest) return;
+      const received = performance.now();
       erpWorkspace = result;
       workspaceDirty = false;
       searchRecords = buildSearchRecords();
@@ -104,12 +108,25 @@
       }
       orderEvents = buildOrderEvents();
       if (status) status.classList.add("hidden");
-      renderDashboard();
-      renderOrderCenter();
-      renderFinance();
+      if (currentView === "工作台") renderDashboard();
+      if (currentView === "订单中心") renderOrderCenter();
+      if (currentView === "财务驾驶舱") renderFinance();
       renderLocation();
       if (document.activeElement === $("erpGlobalSearch")) paintSearch();
       if (window.I18N?.apply) window.I18N.apply(document.body);
+      const timing = window.ledgerStartup;
+      if (timing?.loaded && !timing.done) {
+        timing.done = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const end = performance.now();
+          const ms = n => Math.round(n) + " ms";
+          $("startupTiming").textContent = [
+            "首屏 " + ms(end), "页面及连接 " + ms(timing.connected),
+            "读取 " + ms(timing.loaded - timing.connected), "初始化 " + ms(started - timing.loaded),
+            "汇总请求 " + ms(received - started), "显示 " + ms(end - received)
+          ].join(" · ");
+        }));
+      }
     } catch (error) {
       if (request !== workspaceRequest) return;
       workspaceDirty = true;
@@ -118,6 +135,8 @@
       if (state.tab === "工作台" || state.tab === "订单中心" || state.tab === "财务驾驶舱") {
         toast(String(error), "error");
       }
+    } finally {
+      if (pendingWorkspace === request) pendingWorkspace = null;
     }
   }
 
@@ -785,6 +804,7 @@
 
   function renderMasterData() {
     if (!erpMasterData || !$("erpMasterStats")) return;
+    if (currentView !== "主数据") return syncMasterDatalists();
     const customers = erpMasterData.customers || [];
     const models = erpMasterData.models || [];
     const templates = erpMasterData.payment_templates || [];
@@ -1083,7 +1103,7 @@
     if (tab === "订单中心") renderOrderCenter();
     if (tab === "财务驾驶舱") renderFinance();
     if (tab === "主数据") loadMasterData(false);
-    if (workspaceDirty && ["工作台", "订单中心", "财务驾驶舱"].includes(tab)) refreshErpWorkspace();
+    if (workspaceDirty && pendingWorkspace !== workspaceRequest && ["工作台", "订单中心", "财务驾驶舱"].includes(tab)) refreshErpWorkspace();
   };
 
   window.renderAll = function () {

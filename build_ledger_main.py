@@ -22,6 +22,7 @@ import json
 import residuals as tails
 import os
 import re
+from functools import lru_cache
 from collections import Counter
 from datetime import datetime, timedelta
 
@@ -120,21 +121,26 @@ def batches_set(v):
     return {x.strip() for x in re.split(r'[;；\r\n]+', s(v)) if x.strip()}
 
 
+@lru_cache(maxsize=512)
+def _serial_index(text):
+    # Match both complete transfer expressions and their individual endpoints.
+    values = coverage_set(text)
+    return frozenset(values.union(part for el in values for part in re.split(r'[→⇒⟶➡➝]', el)))
+
+
+@lru_cache(maxsize=512)
+def _batch_index(text):
+    return frozenset(batches_set(text))
+
+
 def cov_contains(cov_text, ser):
-    """覆盖串是否包含该制造番号（支持 → 调拨写法，如 23BS004-047→23BS006-068）。"""
-    for el in coverage_set(cov_text):
-        if ser == el:
-            return True
-        parts = re.split(r'[→⇒⟶➡➝]', el)
-        if ser in parts:
-            return True
-    return False
+    return ser in _serial_index(s(cov_text))
 
 
 def cov_match(x, ser, batch):
     """发票/回款覆盖匹配：有製造番号→番号+批次；无製造番号→按覆盖批次回退。"""
     cov = s(x['覆盖製造番号'])
-    bs = batches_set(x['覆盖批次'])
+    bs = _batch_index(s(x['覆盖批次']))
     if cov and ser:
         return cov_contains(cov, ser) and (not bs or batch in bs)
     return bool(bs) and batch in bs

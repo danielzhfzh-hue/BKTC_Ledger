@@ -35,7 +35,7 @@ def rpc(token, method, args=None):
         return json.load(response)["value"]
 
 
-def wait_ready():
+def wait_ready(version="1.16.2"):
     for i in range(35):
         try:
             with urllib.request.urlopen(origin, timeout=.4) as response:
@@ -49,7 +49,7 @@ def wait_ready():
         raise RuntimeError("Startup timeout")
     token = rpc(device, "connect")["token"]
     state = rpc(token, "load_state")
-    assert state["version"] == "1.16.1"
+    assert state["version"] == version
     assert Path(state["database_path"]) == root / "data/BKTC_Ledger.db"
     return token, state
 
@@ -72,6 +72,13 @@ def auto():
 
 
 try:
+    previous = Path("previous/LedgerWeb-1.16.1-Windows-x64-Setup.exe")
+    if previous.exists():
+        assert hashlib.sha256(previous.read_bytes()).hexdigest() == "91ab27df8ee020c30f300b3f69ce979147afb7e3947eb7e94232bb7899a083e0"
+        subprocess.run([str(previous), *flags], check=True, timeout=100)
+        token, old = wait_ready("1.16.1")
+        rpc(token, "set_operator_name", ["Upgrade-check"])
+        stop(token)
     start = time.monotonic()
     subprocess.run([str(setup), *flags, "/LOG=install.log"], check=True, timeout=100)
     print("Setup installed")
@@ -79,6 +86,9 @@ try:
     assert auto() == f'"{exe}" --background', auto()
     assert (Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Ledger Web.lnk").exists()
     token, state = wait_ready()
+    if previous.exists():
+        assert state["operator_name"] == "Upgrade-check" and old["database_path"] == state["database_path"]
+        print("In-place upgrade from 1.16.1 OK, profile, database path and browser credential retained")
     print("Install and first load seconds", time.monotonic() - start)
     db = Path(state["database_path"])
     rpc(token, "set_operator_name", ["CI-user"])

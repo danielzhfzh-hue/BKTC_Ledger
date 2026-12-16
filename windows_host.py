@@ -140,6 +140,7 @@ def run_host(root, args):
     item = pystray.MenuItem
     icon = pystray.Icon("LedgerWeb", image, f"Ledger Web · {port}", pystray.Menu(
         item("打开订单管理", open_page, default=True),
+        item("本地服务 v" + app.__version__, None, enabled=False),
         item("打开数据库目录", lambda: os.startfile(str(Path(api.database_path).parent))),
         item("立即备份", backup),
         item("检查界面更新", lambda: threading.Thread(target=check, args=(True,), daemon=True).start()),

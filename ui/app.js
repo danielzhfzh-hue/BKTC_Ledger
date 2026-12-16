@@ -2732,6 +2732,7 @@ async function startLedger() {
     if (r.migration) toast("JSON 已无损迁移；原文件保留不动", "ok");
     window.ledgerWebVersion = r.web_version;
     $("webVersion").textContent = "界面 v" + r.web_version;
+    $("versionPair").textContent = "网页 " + r.web_version + "  ·  服务 " + r.version;
 
   } catch (err) {
     setStatus("加载失败：" + err, "error");

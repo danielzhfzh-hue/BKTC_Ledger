@@ -1,27 +1,23 @@
-# Ledger Web · Windows x64
+# 上海康肯营业管理系统 · 1.16.6
 
-本目录对应常驻服务版本，入口为 windows_host.py。此安装包会使用真实的本地数据库。测试副本启动器仍为 preview.py，不能用它制作正式安装包。
+## 使用
 
-## 部署和使用
+Windows x64 使用安装程序。升级前请备份并关闭所有窗口。1.16.5 用户也可关闭所有页面后在托盘选择「检查服务更新」。从旧版升级需要安装一次。旧安装目录、注册表键和配置路径沿用原名，以保留浏览器授权和历史数据。
 
-安装文件 LedgerWeb-1.16.5-Windows-x64-Setup.exe 面向当前 Windows 用户。安装前退出旧版并备份数据库，保留原数据文件夹。安装目录为 %LOCALAPPDATA%\Programs\LedgerWeb，用户配置和新建数据位于 %LOCALAPPDATA%\BKTC_LedgerWeb。安装后启动默认浏览器，按 Ctrl+D 收藏 http://127.0.0.1:18765/ 。运行时只监听本机，不允许从局域网连接。
+- Windows 桌面及开始菜单的「上海康肯营业管理系统」打开 WebView2 客户端。首次用浏览器请从托盘选择「在浏览器打开」，授权后收藏默认地址 http://127.0.0.1:18765/ 。两种入口访问同一数据库。不要在多个窗口同时修改同一笔数据。
+- 服务进程位于 %LOCALAPPDATA%\Programs\LedgerWeb\runtime。登录启动参数为 --background。用户配置、运行日志和默认数据位于 %LOCALAPPDATA%\BKTC_LedgerWeb。初次启动会读取旧版 %APPDATA%\BKTC_Ledger\config.json。若发现已配置的数据库不存在，会停止启动，防止误用空库。
+- macOS Apple 芯片用户将 .app 放到可写的应用目录后启动。应用使用 WebKit 和仅在客户端运行期间存在的本机回环接口，不安装登录服务。沿用 ~/Library/Application Support/BKTC_Ledger/config.json。初次启动请在设置中核对数据库路径与订单数量。
+- 从 1.16.6 开始，在「设置」中选择「检查更新」。下载完成后保存工作并关闭其他窗口，在发起下载的窗口点击「立即重启」。更新器在程序目录外运行，自动备份、替换并启动。新版本未在规定时间内加载指定数据库会触发回滚。更新备份位于配置目录下的「更新备份」。
+- 分发清单使用 Ed25519 签名。Windows 未签 Authenticode，Mac 采用本地 ad hoc 签名，未经 Apple 公证。跨电脑分发时可能看到系统安全提示。
 
-初次启动读取 %APPDATA%\BKTC_Ledger\config.json 的 database_path。已有路径失效时停止启动。找不到配置时创建空库。新版本已有自己的 config.json 后优先使用自己的配置。开始录入前核对设置页的路径和订单数。卸载不会删除数据库和用户配置。
+## 构建与发布
 
-HKCU 的 Run 项通过 --background 静默启动。登录后可以直接点击收藏夹。新浏览器或清理站点数据后，从开始菜单或托盘重新打开以授权默认浏览器。授权链接 90 秒内有效且只能使用一次，收藏不应包含 # 后的内容。只在可信电脑和自己的浏览器配置中使用。换人前从托盘撤销授权并退出服务。
+使用 Windows x64 Python 3.11、PyInstaller onedir 和 Inno Setup 6。工作流 windows-web.yml 输出首次安装程序和完整运行时 Kanken-x64.zip。Mac ARM 使用安装了 requirements.txt 和 PyInstaller 的原生 Python 执行 bash scripts/build_mac_client.sh。
 
-托盘菜单提供数据库目录、备份、日志、启动项、界面更新、服务更新、重启和退出。日志为 service.log。端口冲突时，在用户配置目录新建 port.txt，写入 1024 至 65535 间未使用的端口号，重新启动并重新收藏。
-
-## 构建
-
-通过 .github/workflows/windows-web.yml 从当前分支生成安装包。使用 Windows x64 Python 3.11、PyInstaller onedir 和 Inno Setup 6。安装器引导程序为 PE32，内含的服务为 x64。windows/smoke.py 仅可在一次性 GitHub Windows 运行器使用，验证安装、启动项命令、固定地址、重连、退出及卸载。确认整个工作流通过再发布。安装文件不含业务库。发布清单的 Ed25519 签名不提供 Windows Authenticode 签名。
-
-## 发布
-
-在持有发布密钥的本机、与构建一致的工作树中执行。安装器版本应与 app.py、windows/ledger.iss 和验证脚本一致。运行发布前检查提交和文件名。不要把发布密钥交给 CI。
+将 Windows 运行时压缩包和 Mac 打包生成的 Kanken-arm64.tar.gz 放在同一版本目录。运行时更新包只供更新器使用。首次分发使用 Windows 安装程序和 macOS .app 或其 ZIP。发布私钥只保存在发布机。
 
 ```sh
-python scripts/publish_web_windows.py --version 1.16.5 --installer releases/windows-web/1.16.5/LedgerWeb-1.16.5-Windows-x64-Setup.exe
+python scripts/publish_web_windows.py --version 1.16.6 --installer releases/windows-web/1.16.6/LedgerWeb-1.16.6-Windows-x64-Setup.exe --clients releases/clients/1.16.6 --notes "版本说明"
 ```
 
-只发布网页时省略 --installer，并使用高于当前网页版本的版本号。网页频道为 /ledger/web-only/v1/latest.json，服务频道为 /ledger/web-only/windows-x64/latest.json。保留桌面版 /ledger/stable/latest.json。网页接口不兼容时升级 API 和频道，不向旧服务推送不兼容前端。服务启动约 20 秒后检查网页，随后约每 12 小时检查一次。服务整包由用户通过托盘检查、确认安装。服务离线时使用内置页面或已验证的缓存。
+完整发布同时更新 /web-only/client/latest.json、/web-only/windows-x64/latest.json 和 /web-only/v1/latest.json。仅兼容的网页更新省略 --installer 与 --clients，版本号必须递增。勿覆盖已发布版本。旧桌面 stable 频道独立维护。

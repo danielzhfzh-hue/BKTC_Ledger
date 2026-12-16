@@ -50,7 +50,7 @@ def ssh(command):
     subprocess.run(["ssh", *SSH, HOST, command], check=True)
 
 
-def publish(version, exe):
+def publish(version, exe, clients=None, notes=""):
     feed.version_tuple(version)
     private = Path.home()/".config/BKTC_Ledger/publishing/release-signing.pem"
     key = load_pem_private_key(private.read_bytes(), None)
@@ -71,6 +71,19 @@ def publish(version, exe):
         files["installer.json"] = json.dumps(envelope).encode()
         ensure_new(CHANNEL, version, files["installer.json"])
         pointers["windows-x64/latest.json"] = "installer.json"
+    if clients:
+        assets = {}
+        for arch, filename in [("Windows-x86_64", "Kanken-x64.zip"), ("macOS-arm64", "Kanken-arm64.tar.gz")]:
+            path = clients / filename
+            files[filename] = path.read_bytes()
+            assets[arch] = dict(name=filename, version=version, size=len(files[filename]),
+                                sha256=hashlib.sha256(files[filename]).hexdigest(), notes=notes)
+        item = dict(product="BKTC_Ledger", format=1, kind="kanken-client", version=version, assets=assets)
+        envelope = dict(payload=item, signature=base64.b64encode(key.sign(feed.canonical(item))).decode())
+        feed.verify_manifest(envelope)
+        files["clients.json"] = json.dumps(envelope).encode()
+        ensure_new("/web-only/client/latest.json", version, files["clients.json"])
+        pointers["client/latest.json"] = "clients.json"
     staging = BASE + "/stage-" + secrets.token_hex(8) + ".upload"
     target = BASE + "/versions/" + version
     with tempfile.TemporaryDirectory() as tmp:
@@ -81,7 +94,7 @@ def publish(version, exe):
             file.write_bytes(data)
             paths.append(str(file))
             checks.append(hashlib.sha256(data).hexdigest()+"  "+filename)
-        ssh(f"mkdir -p {BASE}/v1 {BASE}/windows-x64 {BASE}/versions && mkdir -m 700 {staging}")
+        ssh(f"mkdir -p {BASE}/client {BASE}/v1 {BASE}/windows-x64 {BASE}/versions && mkdir -m 700 {staging}")
         subprocess.run(["scp", *SSH, *paths, HOST+":"+staging+"/"], check=True)
         commands = ["set -eu", "cd "+staging,
                     "printf '%s\\n' "+' '.join(map(shlex.quote,checks))+" | sha256sum -c -",
@@ -93,14 +106,18 @@ def publish(version, exe):
             commands.extend([f"cp {target}/{source} {BASE}/{pointer}.upload",
                              f"mv {BASE}/{pointer}.upload {BASE}/{pointer}"])
         ssh("flock /srv/ledger-updates/publish.lock sh -c "+shlex.quote("\n".join(commands)))
-        ssh(f"if test -d {staging}; then cd {staging} && unlink ui.json; "+
-            ("unlink installer.json; unlink "+name+"; " if exe else "")+
-            f"cd / && rmdir {staging}; fi")
+        names = " ".join(map(shlex.quote, files))
+        ssh(f"if test -d {staging}; then cd {staging} && rm -f -- {names} && cd / && rmdir {staging}; fi")
     for pointer, source in pointers.items():
         if get("/web-only/"+pointer, web_assets.LIMIT) != files[source]:
             raise RuntimeError("线上签名清单回验失败")
     if exe and get("/web-only/versions/"+version+"/"+name, len(files[name])) != files[name]:
         raise RuntimeError("线上安装包回验失败")
+    if clients:
+        for asset in assets.values():
+            filename = asset["name"]
+            if get("/web-only/versions/"+version+"/"+filename, asset["size"]) != files[filename]:
+                raise RuntimeError("在线更新包回验失败 " + filename)
     print("Verified", version, checks)
 
 
@@ -108,5 +125,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--installer", type=Path)
+    parser.add_argument("--clients", type=Path)
+    parser.add_argument("--notes", default="")
     args = parser.parse_args()
-    publish(args.version, args.installer)
+    publish(args.version, args.installer, args.clients, args.notes)

@@ -933,7 +933,7 @@
       if (root && root.nodeType === Node.TEXT_NODE) translateTextNode(root);
       else translateElement(root || document.documentElement);
       document.documentElement.lang = current === "ja" ? "ja" : "zh-CN";
-      document.title = current === "ja" ? "上海康肯販売受注管理システム" : "上海康肯销售订单管理系统";
+      document.title = window.ledgerPageTitle || (current === "ja" ? "上海康肯販売受注管理システム" : "上海康肯销售订单管理系统");
       const sw = document.getElementById("langSwitch");
       if (sw) sw.value = current;
     } finally {

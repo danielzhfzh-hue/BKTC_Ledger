@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""上海康肯销售订单管理系统（pywebview 桌面壳，macOS / Windows 通用）。"""
+"""上海康肯销售订单管理系统（本地网页服务，macOS / Windows 通用）。"""
 import argparse
 import csv
 import errno
@@ -39,7 +39,7 @@ import move_in_request  # noqa: E402
 import quotation as quotation_export  # noqa: E402
 import updater  # noqa: E402
 import update_feed  # noqa: E402
-import webview  # noqa: E402
+import webbrowser
 
 
 def _parse_version(tag):
@@ -586,16 +586,6 @@ class Api:
     def get_financial_coverage(self, table, job_no="", customer=""):
         return database.get_financial_coverage(self.database_path, table, job_no, customer)
 
-    def pick_editable_workbook(self, exporting=False):
-        if not webview.windows:
-            raise RuntimeError("应用窗口尚未就绪")
-        result = webview.windows[0].create_file_dialog(
-            webview.SAVE_DIALOG if exporting else webview.OPEN_DIALOG,
-            file_types=("Excel (*.xlsx)",),
-            save_filename="BKTC_Ledger_可编辑.xlsx" if exporting else "",
-        )
-        return result[0] if result else None
-
     def confirm_editable_import(self, token, confirmed=False, audit_context=None):
         pending = self._editable_import
         if confirmed is not True:
@@ -923,14 +913,6 @@ class Api:
         return {"ok": True, "path": path, "events": len(result["events"]),
                 "chain": result["chain"]}
 
-    def pick_store(self):
-        w = webview.windows[0]
-        res = w.create_file_dialog(webview.OPEN_DIALOG,
-                                   file_types=("SQLite (*.db;*.sqlite;*.sqlite3)",
-                                               "Legacy JSON (*.json)",
-                                               "All files (*.*)"))
-        return res[0] if res else None
-
     def check_update(self):
         try:
             asset = update_feed.latest_asset()
@@ -1145,11 +1127,7 @@ class Api:
 
     @staticmethod
     def _close_for_update():
-        try:
-            if webview.windows:
-                webview.windows[0].destroy()
-        except Exception:
-            pass
+        raise RuntimeError("网页版不支持应用内替换程序")
 
     def get_update_result(self):
         result_path = os.path.join(
@@ -1174,6 +1152,7 @@ def main(preview_root=None):
                     help="SQLite 数据库路径")
     ap.add_argument("--store",
                     help="兼容旧版：records.json 路径（首次启动迁移为同目录 .db）")
+    ap.add_argument("--no-browser", action="store_true", help="输出本地访问链接，供浏览器手动打开")
     ap.add_argument("--debug", action="store_true")
     ap.add_argument("--apply-update", help=argparse.SUPPRESS)
     ap.add_argument("--update-health-marker", help=argparse.SUPPRESS)
@@ -1231,14 +1210,16 @@ def main(preview_root=None):
         update_result_file=args.update_result_file,
         application_dir=application_dir,
     )
-    from hybrid import LedgerService
-    cache = Path(config_path).parent / "hybrid-v1" / "web.json"
+    from local_web import LedgerService
+    cache = Path(config_path).parent / "web-only-v1" / "web.json"
     with LedgerService(api, Path(APP_DIR) / "ui", cache, __version__, preview=bool(preview_root)) as service:
-        webview.create_window(
-            APP_DISPLAY_NAME + (" · 测试副本" if preview_root else " · 开发版"), service.url(desktop=True),
-            width=1440, height=900, min_size=(1100, 680), text_select=True,
-        )
-        webview.start(debug=args.debug)
+        if args.no_browser:
+            print(service.url(), flush=True)
+        elif sys.platform == "darwin":
+            subprocess.run(["/usr/bin/open", service.url()], check=True)
+        elif not webbrowser.open(service.url(), new=2):
+            raise RuntimeError("请使用 --no-browser 启动，在本机浏览器中打开输出的链接")
+        service.wait()
 
 
 if __name__ == "__main__":

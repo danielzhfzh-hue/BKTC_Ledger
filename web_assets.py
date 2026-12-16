@@ -10,13 +10,13 @@ import update_feed
 
 FILES = ("index.html", "app.js", "erp_v2.js", "residuals.js", "i18n.js", "style.css", "bridge.js")
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
-CHANNEL = "/hybrid/v1/latest.json"
+CHANNEL = "/web-only/v1/latest.json"
 LIMIT = 8 * 1024 * 1024
 
 
 def payload(ui, version):
     update_feed.version_tuple(version)
-    return dict(product="BKTC_Ledger", format=1, kind="web", api=1, version=version,
+    return dict(product="BKTC_Ledger", format=1, kind="web-only", api=1, version=version,
                 files={name: (Path(ui) / name).read_text(encoding="utf-8") for name in FILES})
 
 
@@ -24,7 +24,7 @@ def verify(raw):
     if len(raw) > LIMIT:
         raise ValueError("界面包过大")
     item = update_feed.verify_manifest(json.loads(raw))
-    if item.get("kind") != "web" or item.get("api") != 1:
+    if item.get("kind") != "web-only" or item.get("api") != 1:
         raise ValueError("本地服务版本不兼容")
     update_feed.version_tuple(item["version"])
     files = item["files"]

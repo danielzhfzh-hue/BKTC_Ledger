@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 import app
 import database
-import hybrid
+import local_web
 import update_feed
 import web_assets
 from scripts.package_web import package
@@ -21,14 +21,14 @@ from tests.test_database import sample_data
 UI = Path(__file__).resolve().parents[1] / "ui"
 
 
-class HybridTests(unittest.TestCase):
+class WebOnlyTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.db = str(Path(tmp.name) / "test.db")
         database.save_database(self.db, sample_data(), backup=False)
         self.cache = Path(tmp.name) / "web.json"
-        self.server = hybrid.LedgerService(app.Api(self.db), UI, self.cache, app.__version__)
+        self.server = local_web.LedgerService(app.Api(self.db), UI, self.cache, app.__version__)
         self.server.__enter__()
         self.addCleanup(self.server.__exit__)
 
@@ -43,8 +43,8 @@ class HybridTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def connect(self, desktop=False):
-        key = self.server.url(desktop).split("#")[1]
+    def connect(self):
+        key = self.server.url().split("#")[1]
         return self.rpc(key, "connect")[1]["value"]["token"]
 
     def test_only_authorized_local_requests(self):
@@ -62,8 +62,8 @@ class HybridTests(unittest.TestCase):
         self.rpc(t, "disconnect")
         self.assertEqual(self.rpc(t, "save_data")[0], 403)
 
-    def test_stale_browser_cannot_overwrite_desktop(self):
-        a, b = self.connect(True), self.connect()
+    def test_stale_browser_cannot_overwrite_other_page(self):
+        a, b = self.connect(), self.connect()
         data = self.rpc(a, "load_state")[1]["value"]["data"]
         other = self.rpc(b, "load_state")[1]["value"]["data"]
         data["合同订单"][0]["客户"] = "新名称"
@@ -100,6 +100,23 @@ class HybridTests(unittest.TestCase):
         self.assertEqual(database.load_database(dest)["合同订单"][0]["客户"], "副本修改")
         self.assertNotEqual(database.load_database(self.db)["合同订单"][0]["客户"], "副本修改")
         self.server.preview = True
-        desktop = self.connect(True)
-        self.assertEqual(self.rpc(desktop, "load_state", [str(dest)])[0], 400)
-        self.assertEqual(self.rpc(desktop, "pick_store")[0], 400)
+        other_page = self.connect()
+        self.assertEqual(self.rpc(other_page, "load_state", [str(dest)])[0], 400)
+        self.assertEqual(self.rpc(other_page, "pick_store")[0], 400)
+
+    def test_web_excel_round_trip_and_service_control(self):
+        t = self.connect()
+        self.rpc(t, "load_state")
+        status, result = self.rpc(t, "editable_download")
+        self.assertEqual(status, 200)
+        content = result["value"]["data"]
+        self.assertTrue(base64.b64decode(content).startswith(b"PK"))
+        status, result = self.rpc(t, "editable_preview", [content])
+        self.assertEqual(status, 200)
+        self.assertEqual(result["value"]["changes"], [])
+        self.assertEqual(self.rpc(t, "file", [self.db])[0], 400)
+        second = self.connect()
+        self.assertEqual(self.rpc(t, "stop")[0], 400)
+        self.rpc(second, "disconnect")
+        self.assertEqual(self.rpc(t, "stop")[0], 200)
+        self.assertTrue(self.server.stop.is_set())

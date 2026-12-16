@@ -32,7 +32,7 @@ class ErpV2UiTests(unittest.TestCase):
         source = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
         for marker in ('id="btnEditableExport"', 'id="btnEditableImport"'):
             self.assertIn(marker, html)
-        for marker in ('call("preview_editable_import", path)',
+        for marker in ('call("editable_preview", await encodeWorkbook(file))',
                        'call("confirm_editable_import", preview.token, true',
                        'preview.changes || []', '第二次确认：',
                        'document.body.inert = true', '预览期间有新的修改'):

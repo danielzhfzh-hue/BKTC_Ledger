@@ -1,6 +1,6 @@
 # 上海康肯销售订单管理系统
 
-本分支为 [1.16.0 混合架构预览版](HYBRID.md)，试用请运行 `python preview.py`。
+本分支为 [1.16.0 纯本地网页版](WEB_ONLY.md)，试用请运行 `python preview.py`。
 
 当前主线为 `main`，版本 1.15.11。本机继续在 `BKTC_Ledger-ui/` 维护代码，原发布工作树保留历史及本地数据。详见 [交接说明](HANDOFF.md)。
 
@@ -12,7 +12,7 @@
 - 仍需追收时，选择「并入下次回款」或「暂缓处理」，设置复核日。收到补款后按原款类和批次登记，系统不会自动分配新回款。
 - 处理后重新导出台账，检查「尾差处理记录」。有关开票或回款发生变化时，检查旧处理是否已失效，并重新核对剩余差额。
 
-用于维护上海康肯销售订单、设备、发货、开票与回款数据的本地桌面应用。应用以 SQLite 关系数据库为唯一权威数据源，并可导出「导航页 + 未回收管理表 + 各 JOB 页」Excel 台账。
+用于维护上海康肯销售订单、设备、发货、开票与回款数据的本地网页应用。应用以 SQLite 关系数据库为唯一权威数据源，并可导出「导航页 + 未回收管理表 + 各 JOB 页」Excel 台账。
 
 ## 可靠性设计
 
@@ -76,7 +76,8 @@ data/备份/             当前数据库的回滚快照；应用运行时另按�
 releases/updates/      各平台最新在线更新包，版本与校验值见 HANDOFF.md
 releases/builds/       各平台最新可执行程序，保留版本与更新包对应
 output/、outputs/      用户生成的报价单、汇总演示文稿等交付文件
-app.py                 pywebview 桌面壳与本地 API
+app.py                 本地业务 API 和服务入口
+local_web.py           本机 HTTP 服务与浏览器会话
 core.py                六表模型、派生、业务校验、台账导出
 database.py            SQLite、JSON 迁移、事务、备份与审计
 quotation.py           标准报价单 XLSX 生成器
@@ -87,12 +88,12 @@ tests/                 数据库、桌面 API 和生成引擎回归测试
 create_portable_starter.py  macOS 发布包空白 DB/XLSX 生成器
 ```
 
-依赖为 Python 3.11+、pywebview 与 openpyxl。应用界面使用 Kanken 参考色：主蓝 `#004494`、青绿 `#13BCBC`、近黑 `#1C1C1C`，字体优先 `Noto Sans SC` 并提供系统中文字体回退。
+依赖为 Python 3.11+、openpyxl、cryptography 与 Pillow。应用界面使用 Kanken 参考色：主蓝 `#004494`、青绿 `#13BCBC`、近黑 `#1C1C1C`，字体优先 `Noto Sans SC` 并提供系统中文字体回退。
 
 ## 命令行与验证
 
 ```bash
-python app.py --database "/path/ledger.db"
+python preview.py
 python -m unittest discover -s tests -v
 node --check ui/app.js
 ```
@@ -101,8 +102,4 @@ node --check ui/app.js
 
 ## 数据与发布
 
-VPS 在线更新及程序包发布流程见 [UPDATES.md](UPDATES.md)。客户端从 VPS 获取签名清单，更新包仅包含程序，本地数据库不上传。更新与项目当前状态见 [HANDOFF.md](HANDOFF.md)。
-
-真实 `.db`、`.db-wal`、`.db-shm`、`*.records.json`、`.xlsx` 与 `备份/` 已被 `.gitignore` 排除，客户数据不会上传 GitHub。Windows onefile 程序优先使用可执行文件旁 `data/` 中唯一或标准命名的数据库；若没有可用数据库，首次启动会要求选择已有文件或明确选择在 `data/` 下新建。已选外部数据库只在同一程序目录下自动恢复。命令行参数和环境变量仍可显式指定路径。本机源码和 Mac App 会固定使用项目内 `BKTC_Ledger/data/`，不会把 `/tmp` 临时路径当作长期数据库。Windows 发布程序为单个 EXE，在线更新 ZIP 也只含根目录的 EXE；macOS 保持 `.app`。在线更新包不包含客户数据库，数据库留在用户原路径。应用内更新先校验并暂存程序包，为当前 SQLite 数据库创建一致性快照（包含 WAL 中已提交的事务），成功启动并加载数据库后才完成替换；若启动/加载失败，会恢复旧程序、数据库和 Excel。更新前数据库快照保存在用户配置目录的 `更新备份/` 下。
-
-2026-11-05 UI/UX 审计记录见 [UI_UX_ERP_AUDIT_2026-11-05.md](UI_UX_ERP_AUDIT_2026-11-05.md)。Windows 说明见 [README_win.md](README_win.md)。
+纯网页版使用独立的签名界面更新频道，详见 [网页版说明](WEB_ONLY.md)。正式桌面版的发布流程不适用于此分支。

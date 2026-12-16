@@ -383,9 +383,6 @@ function renderAll() {
   }
   $("setStore").textContent = state.storePath || "（未选择）";
   $("setXlsx").textContent = state.xlsxPath || "（由数据库自动确定）";
-  if (document.activeElement !== $("setStoreInput")) {
-    $("setStoreInput").value = state.storePath || "";
-  }
   if (document.activeElement !== $("setOperatorName")) {
     $("setOperatorName").value = state.operatorName || "";
   }
@@ -2492,14 +2489,8 @@ $("btnEditableExport").addEventListener("click", async () => {
   if (state._saving || state.dirty || state.quoteDirty) return toast("请先保存当前修改，再导出可编辑工作簿", "error");
   const databasePath = state.storePath;
   try {
-    const path = await call("pick_editable_workbook", true);
-    if (!path) return;
-    if (state._saving || state.dirty || state.quoteDirty || state.storePath !== databasePath) {
-      return toast("选择文件期间数据已修改或数据库已切换，请保存后重新导出", "error");
-    }
-    const result = await call("export_editable_workbook", path);
-    const changed = state.dirty || state.quoteDirty || state.storePath !== databasePath;
-    setStatus("可编辑工作簿已导出：" + result.path + (changed ? "；导出期间的新修改未包含在此工作簿中" : ""));
+    await downloadAttachment(await call("editable_download"));
+    setStatus("可编辑工作簿已下载" + (state.dirty || state.quoteDirty || state.storePath !== databasePath ? "；导出期间的新修改未包含在此工作簿中" : ""));
     toast("可编辑 Excel 已导出", "ok");
   } catch (error) { toast(String(error), "error"); }
 });
@@ -2508,12 +2499,13 @@ $("btnEditableImport").addEventListener("click", async () => {
   if (state._saving || state.dirty || state.quoteDirty) return toast("请先保存当前修改，再导入 Excel 变更", "error");
   const databasePath = state.storePath;
   try {
-    const path = await call("pick_editable_workbook", false);
+    const file = await chooseWorkbook();
+    const path = file?.name;
     if (!path) return;
     if (state._saving || state.dirty || state.quoteDirty || state.storePath !== databasePath) {
       return toast("选择文件期间数据已修改或数据库已切换，请保存后重新导入", "error");
     }
-    const preview = await call("preview_editable_import", path);
+    const preview = await call("editable_preview", await encodeWorkbook(file));
     if (state.storePath !== databasePath) return toast("数据库已切换，请重新预览", "error");
     const overlay = document.createElement("div");
     overlay.className = "modal-backdrop";
@@ -2576,28 +2568,6 @@ async function refreshWithFeedback(store) {
     document.body.inert = previousInert;
   }
 }
-
-$("btnPickStore").addEventListener("click", async () => {
-  if (state._saving) return toast("正在保存或切换数据库，请稍后再试", "error");
-  try {
-    let p = await call("pick_store");
-    if (!p) p = window.prompt("请输入 SQLite 或 JSON 文件的完整路径：", state.storePath || "");
-    if (p) {
-      $("setStoreInput").value = p;
-      await refreshWithFeedback(p);
-    }
-  } catch (err) {
-    setStatus("无法打开文件选择器，请粘贴完整路径：" + String(err), "error");
-    toast("无法打开文件选择器，请使用下方输入框", "error");
-  }
-});
-
-$("btnApplyStorePath").addEventListener("click", async () => {
-  if (state._saving) return toast("正在保存或切换数据库，请稍后再试", "error");
-  const p = $("setStoreInput").value.trim();
-  if (!p) return toast("请先输入数据库路径", "error");
-  await refreshWithFeedback(p);
-});
 
 $("btnSetOperator").addEventListener("click", async () => {
   const name = $("setOperatorName").value.trim();
@@ -2726,107 +2696,6 @@ window.openSettingsView = () => {
   $("setOperatorName").value = state.operatorName || "";
 };
 
-const updateButton = $("btnDownloadUpdate");
-const progressBar = $("downloadProgress");
-const updateInfo = $("updateInfo");
-let updateBusy = false;
-function updateLocked(busy) {
-  updateBusy = busy;
-  updateButton.disabled = $("btnCheckUpdate").disabled = busy;
-}
-$("btnCheckUpdate").addEventListener("click", async () => {
-  if (updateBusy) return;
-  updateLocked(true);
-  updateInfo.textContent = "正在检查版本…";
-  progressBar.hidden = true;
-  updateButton.classList.add("hidden");
-  try {
-    const u = state.update = await call("check_update");
-    if (u.current) { state.version = u.current; $("setVersion").textContent = "v" + u.current; }
-    updateInfo.textContent = u.error || (u.has_update ? "可更新至 v" + u.latest + " · " + (u.notes || "") : "已是最新版本");
-    updateButton.textContent = "下载更新";
-    updateButton.classList.toggle("hidden", !u.has_update || !u.asset_url);
-  } catch (e) { updateInfo.textContent = String(e); }
-  finally { updateLocked(false); }
-});
-
-function offerRestart() {
-  const u = state.update;
-  if (state._saving || state.dirty || state.quoteDirty) {
-    toast("更新已就绪，请先保存订单和报价单，再点击重启安装", "error");
-    return;
-  }
-  $("restartVersion").textContent = "v" + u.latest + " 已下载并校验通过";
-  $("restartPrompt").showModal();
-}
-updateButton.addEventListener("click", async () => {
-  const u = state.update;
-  if (!u?.asset_url || updateBusy) return;
-  if (u.ready) return offerRestart();
-  updateLocked(true);
-  updateButton.textContent = "下载中…";
-  progressBar.hidden = false;
-  progressBar.removeAttribute("value");
-  updateInfo.textContent = "正在连接更新服务器…";
-  let active = true;
-  const mb = n => (n / 1048576).toFixed(1);
-  async function poll() {
-    try {
-      const p = await call("update_progress");
-      if (!active) return;
-      if (p.size) {
-        progressBar.value = p.received / p.size;
-        updateInfo.textContent = p.received === p.size ? "正在校验更新包…" :
-          "下载 " + Math.floor(progressBar.value * 100) + "% · " + mb(p.received) + " / " + mb(p.size) + " MB";
-      }
-    } catch (_) {}
-    if (active) setTimeout(poll, 300);
-  }
-  setTimeout(() => { if (active) poll(); }, 300);
-  try {
-    const size = await call("download_update", u.latest);
-    active = false;
-    u.ready = true;
-    progressBar.value = 1;
-    updateInfo.textContent = "v" + u.latest + " 已就绪 · " + mb(size) + " MB · 校验通过";
-    updateButton.textContent = "重启安装";
-    offerRestart();
-  } catch (e) {
-    active = false;
-    progressBar.hidden = true;
-    updateInfo.textContent = "下载失败 · " + String(e);
-    updateButton.textContent = "重新下载";
-  } finally { updateLocked(false); }
-});
-$("restartNow").onclick = async () => {
-  $("restartPrompt").close();
-  if (updateBusy || state.dirty || state.quoteDirty || state._saving) return;
-  const u = state.update;
-  updateLocked(true);
-  document.body.inert = true;
-  updateInfo.textContent = "正在备份数据库并准备重启，请稍候…";
-  try {
-    await call("install_update", u.asset_url, u.checksum_url, u.asset_name, u.latest, true);
-    updateInfo.textContent = "即将关闭并自动重启…";
-  } catch (e) {
-    document.body.inert = false;
-    updateLocked(false);
-    u.ready = false;
-    updateButton.textContent = "重新下载";
-    progressBar.hidden = true;
-    updateInfo.textContent = "安装准备失败，请重新检查更新 · " + String(e);
-    toast(String(e), "error");
-  }
-};
-async function showUpdateResult() {
-  try {
-    const result = await call("get_update_result");
-    if (!result) return;
-    if (result.ok) toast(`已成功升级到 v${result.version}`, "ok");
-    else toast(result.message || "升级未完成，已恢复旧版本", "error");
-  } catch (_) {}
-}
-
 $("btnOpenXlsx").addEventListener("click", async () => {
   if (!state.xlsxExists) return toast("请先从数据库导出台账", "error");
   await call("open_path", state.xlsxPath);
@@ -2848,7 +2717,7 @@ async function refresh(store) {
   if (r.migration) toast("JSON 已无损迁移；原文件保留不动", "ok");
 }
 
-async function startLedger(desktop) {
+async function startLedger() {
   try {
     const r = await call("load_state", null);
     applyBackendState(r);
@@ -2863,7 +2732,7 @@ async function startLedger(desktop) {
     if (r.migration) toast("JSON 已无损迁移；原文件保留不动", "ok");
     window.ledgerWebVersion = r.web_version;
     $("webVersion").textContent = "界面 v" + r.web_version;
-    if (desktop) await showUpdateResult();
+
   } catch (err) {
     setStatus("加载失败：" + err, "error");
   }

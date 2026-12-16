@@ -27,7 +27,7 @@ def seed(source, destination):
 
 if __name__ == "__main__":
     config = Path(app._default_config_path())
-    root = config.parent / "hybrid-preview"
+    root = config.parent / "web-only-preview"
     source = Path(app._load_config(str(config)).get("database_path") or app.DEFAULT_DATABASE)
     seed(source, root / "preview.db")
     app.main(preview_root=root)

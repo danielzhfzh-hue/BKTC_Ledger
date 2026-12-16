@@ -1,8 +1,11 @@
 """Process-local Ledger service, with separate revision state for every browser page."""
 import json
 import secrets
+import select
 import threading
-import webbrowser
+import base64
+import time
+import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -15,65 +18,79 @@ get_erp_workspace list_master_data save_master_record list_work_items save_work_
 complete_work_item list_quotations get_quotation suggest_quotation_number quotation_defaults
 quotation_history quotation_options save_quotation delete_quotation export_quotation
 export_xlsx export_order_csv get_move_in_request_defaults export_move_in_request
-get_audit_events export_audit open_path pick_editable_workbook preview_editable_import
-confirm_editable_import export_editable_workbook
-""".split())
-DESKTOP = frozenset("""
-pick_store set_operator_name check_update update_progress download_update install_update
-get_update_result open_browser check_web_update
+get_audit_events export_audit set_operator_name
 """.split())
 
 
 class Page:
-    def __init__(self, api, desktop):
+    def __init__(self, api):
         self.api = api
-        self.desktop = desktop
         self.lock = threading.Lock()
         self.exports = set()
-        self.picked = {}
         self.loaded = False
+        self.expires = time.monotonic() + 1800
+        self.upload = None
+
+    def close(self):
+        with self.lock:
+            if self.upload:
+                self.upload.cleanup()
+                self.upload = None
 
     def call(self, name, args, service):
-        if service.preview and (name in ("pick_store", "install_update", "download_update")
-                                or (name == "load_state" and args not in ([], [None]))):
-            raise ValueError("预览版只使用测试副本，已禁用切库和整包安装")
-        if self.desktop and name == "open_browser":
-            if not webbrowser.open(service.url()):
-                raise RuntimeError("无法打开默认浏览器")
-            return True
-        if self.desktop and name == "check_web_update":
-            return service.assets.check()
-        if name not in BUSINESS and not (self.desktop and name in DESKTOP):
-            raise ValueError("该功能仅限桌面端")
-        if not self.desktop:
-            if self.api.database_path != service.desktop.database_path:
-                raise ValueError("桌面端已切换数据库，请从桌面重新打开浏览器")
-            if name == "load_state" and (self.loaded or args not in ([], [None])):
-                raise ValueError("请刷新页面读取当前数据库")
-            if name == "open_path" and (not args or args[0] not in self.exports):
-                raise ValueError("仅可打开当前页面生成的文件")
-            if name in ("preview_editable_import", "export_editable_workbook"):
-                picked = self.picked.pop(name == "export_editable_workbook", None)
-                if not picked or args != [picked]:
-                    raise ValueError("请先选择 Excel 文件")
+        if name == "load_state" and (self.loaded or args not in ([], [None])):
+            raise ValueError("网页版仅使用本次启动的数据库，请刷新页面")
         if not self.loaded and name != "load_state":
             raise ValueError("请先加载台账")
+        if name == "check_web_update":
+            return service.assets.check()
+        if name == "stop":
+            if len(service.pages) > 1:
+                raise ValueError("请先关闭其他 Ledger 网页")
+            service.stop.set()
+            return True
+        if name == "file":
+            if len(args) != 1 or args[0] not in self.exports:
+                raise ValueError("只允许下载当前页面导出的文件")
+            return self.attachment(Path(args[0]))
+        if name == "editable_download":
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "Ledger_可编辑.xlsx"
+                self.api.export_editable_workbook(str(path))
+                return self.attachment(path)
+        if name == "editable_preview":
+            if self.upload:
+                self.upload.cleanup()
+            self.upload = tempfile.TemporaryDirectory()
+            path = Path(self.upload.name) / "import.xlsx"
+            path.write_bytes(base64.b64decode(args[0], validate=True))
+            return self.api.preview_editable_import(str(path))
+        if name not in BUSINESS:
+            raise ValueError("网页版不支持该操作")
         before = database.get_revision(self.api.database_path) if name == "load_state" and not any(args) else None
         result = getattr(self.api, name)(*args)
+        if name == "set_operator_name":
+            service.api.operator_name = self.api.operator_name
         if name == "load_state":
             if before and before != self.api.database_revision:
                 self.loaded = False
                 raise ValueError("加载时其他窗口保存了修改，请刷新页面")
             self.loaded = True
             result["web_version"] = service.assets.version
-        if name == "pick_editable_workbook":
-            self.picked[bool(args and args[0])] = result
+        if name == "confirm_editable_import" and self.upload:
+            self.upload.cleanup()
+            self.upload = None
         if isinstance(result, dict):
             for field in ("path", "xlsx_path"):
                 path = result.get(field)
                 if isinstance(path, str) and Path(path).suffix.lower() in (".xlsx", ".csv"):
                     self.exports.add(path)
         return result
+
+
+    @staticmethod
+    def attachment(path):
+        return {"name": path.name, "data": base64.b64encode(path.read_bytes()).decode("ascii")}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -123,26 +140,42 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 page = srv.pages.get(token)
                 if not page:
-                    return self.reply(403, {"error": "连接已失效，请从桌面端重新打开"})
-                if name == "disconnect":
-                    srv.pages.pop(token, None)
+                    return self.reply(403, {"error": "连接已失效，请重新启动本地网页版"})
+                page.expires = time.monotonic() + 1800
+                if name == "heartbeat":
+                    # Detect an abrupt browser exit even if pagehide never fired.
+                    for _ in range(8):
+                        if srv.stop.is_set() or token not in srv.pages:
+                            return
+                        if select.select([self.connection], [], [], 1)[0]:
+                            page.expires = time.monotonic() + 1800 - 1797
+                            return
                     result = True
-                elif name == "update_progress" and page.desktop:
-                    result = page.api.update_progress()
+                elif name == "disconnect":
+                    srv.pages.pop(token, None)
+                    page.close()
+                    srv.last_close = time.monotonic()
+                    result = True
                 else:
                     with page.lock:
                         result = page.call(name, args, srv)
             self.reply(200, {"value": result})
+        except ConnectionError:
+            return  # Navigation can close the socket before the response.
         except Exception as exc:
             self.reply(400, {"error": str(exc)})
 
 
 class LedgerService(ThreadingHTTPServer):
+    daemon_threads = False
+
     def __init__(self, api, ui, cache, version, preview=False):
         self.preview = preview
-        self.desktop = api
+        self.api = api
+        self.stop = threading.Event()
+        self.last_close = None
         self.assets = web_assets.Assets(ui, cache, version)
-        self.keys = {secrets.token_urlsafe(32): True, secrets.token_urlsafe(32): False}
+        self.key = secrets.token_urlsafe(32)
         self.pages = {}
         self.guard = threading.Lock()
         super().__init__(("127.0.0.1", 0), Handler)
@@ -150,28 +183,41 @@ class LedgerService(ThreadingHTTPServer):
         self.origin = "http://" + self.host
         self.thread = threading.Thread(target=self.serve_forever, daemon=True)
 
-    def url(self, desktop=False):
-        key = next(k for k, v in self.keys.items() if v == desktop)
-        return self.origin + "/#" + key
+    def url(self):
+        return self.origin + "/#" + self.key
 
     def connect(self, key):
-        if key not in self.keys:
-            raise ValueError("请从 Ledger 桌面端打开本地网页")
-        desktop = self.keys[key]
+        if not secrets.compare_digest(self.key, key):
+            raise ValueError("请通过 Ledger Web 启动本地网页")
         with self.guard:
             if len(self.pages) >= 128:
                 raise ValueError("打开的页面过多，请重新启动 Ledger")
-            api = self.desktop if desktop else type(self.desktop)(
-                self.desktop.database_path, operator_name=self.desktop.operator_name)
+            api = type(self.api)(self.api.database_path, config_path=self.api.config_path,
+                                 operator_name=self.api.operator_name)
             token = secrets.token_urlsafe(32)
-            self.pages[token] = Page(api, desktop)
-            return {"token": token, "desktop": desktop, "preview": self.preview}
+            self.pages[token] = Page(api)
+            return {"token": token, "preview": self.preview}
+
+    def wait(self):
+        started = time.monotonic()
+        while not self.stop.wait(1):
+            now = time.monotonic()
+            for token, page in list(self.pages.items()):
+                if now > page.expires and not page.lock.locked():
+                    self.pages.pop(token, None)
+                    page.close()
+                    self.last_close = now
+            if not self.pages and (now - (self.last_close or started) > (15 if self.last_close else 120)):
+                return
 
     def __enter__(self):
         self.thread.start()
         return self
 
     def __exit__(self, *args):
+        self.stop.set()
         self.shutdown()
         self.server_close()
         self.thread.join()
+        for page in self.pages.values():
+            page.close()

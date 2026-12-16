@@ -11,7 +11,7 @@
         body: JSON.stringify([name, args]), keepalive: name === "disconnect"
       });
     } catch (_) {
-      throw new Error("本地服务连接中断，请确认 Ledger 桌面端仍在运行");
+      throw new Error("本地服务已断开，请重新启动 Ledger Web");
     }
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "本地服务请求失败");
@@ -22,28 +22,40 @@
       const connection = await request("connect", [], key);
       token = connection.token;
       sessionStorage.setItem("ledgerAccess", key);
-      window.ledgerCall = request;
-      const desktop = connection.desktop;
-      $("openBrowser").hidden = !desktop;
-      $("webUpdate").hidden = !desktop;
-      $("hybridInfo").textContent = desktop ? "仅限本机 · 网页与桌面共用数据库，退出桌面端将停止服务" :
-        "本机浏览器 · 请保持桌面端运行。切换数据库和更新请使用桌面端。";
-      if (connection.preview) {
-        $("hybridInfo").textContent = "测试副本 · 修改不会同步至正式库。" + $("hybridInfo").textContent;
-        document.title = "测试副本 · " + document.title;
-        document.querySelector(".erp-nav-brand small").textContent = "开发版 · 测试副本";
-        for (const id of ["btnPickStore","btnApplyStorePath","setStoreInput","btnCheckUpdate"]) $(id).disabled = true;
-      }
-      if (!desktop) {
-        for (const id of ["btnPickStore","btnApplyStorePath","setStoreInput","btnSetOperator","setOperatorName","btnCheckUpdate","btnDownloadUpdate"]) {
-          $(id).disabled = true;
-          $(id).title = "请在桌面端操作";
+      window.ledgerCall = async (name, args) => {
+        if (name === "open_path") return downloadAttachment(await request("file", args));
+        return request(name, args);
+      };
+      const label = connection.preview ? "纯网页版 · 测试副本" : "纯网页版";
+      window.ledgerPageTitle = document.title = "Ledger Web · " + label;
+      document.querySelector(".erp-nav-brand small").textContent = label;
+      $("webInfo").textContent = (connection.preview ? "测试副本与正式库、混合版相互独立。" : "") +
+        "关闭最后一个标签页约 15 秒后停止本地服务。";
+      let stopped = false;
+      let timer;
+      async function heartbeat() {
+        if (stopped) return;
+        try {
+          await request("heartbeat", []);
+          timer = setTimeout(heartbeat, 100);
+        } catch (_) {
+          if (!stopped) setStatus("本地服务连接中断，请重新启动 Ledger Web", "error");
         }
-        $("updateInfo").textContent = "请在桌面端更新";
       }
-      $("openBrowser").onclick = async () => {
-        if (state.dirty || state.quoteDirty || state._saving) return toast("请先保存修改再打开浏览器", "error");
-        try { await request("open_browser", []); } catch (e) { toast(String(e), "error"); }
+      heartbeat();
+      $("stopWeb").onclick = async () => {
+        if (state.dirty || state.quoteDirty || state._saving) return toast("请先保存当前修改", "error");
+        if (!confirm("停止本地服务？下次使用请重新启动 Ledger Web。")) return;
+        try {
+          await request("stop", []);
+          stopped = true;
+          clearTimeout(timer);
+          for (const child of document.body.children) child.style.display = "none";
+          const message = document.createElement("h2");
+          message.textContent = "Ledger Web 已停止，可以关闭此标签页。";
+          message.style.cssText = "margin:auto;padding:32px";
+          document.body.append(message);
+        } catch (e) { toast(String(e), "error"); }
       };
       $("webUpdate").onclick = async () => {
         const button = $("webUpdate");
@@ -57,12 +69,45 @@
         finally { button.disabled = false; }
       };
       window.addEventListener("pagehide", e => {
-        if (!e.persisted) request("disconnect", []).catch(() => {});
+        if (!stopped && !e.persisted) request("disconnect", []).catch(() => {});
       });
-      await startLedger(desktop);
+      await startLedger();
     } catch (e) {
       setStatus(String(e), "error");
       toast(String(e), "error");
     }
   });
 })();
+
+function downloadAttachment(file) {
+  const bytes = Uint8Array.from(atob(file.data), c => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], {type: "application/octet-stream"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function chooseWorkbook() {
+  return new Promise(resolve => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".xlsx";
+    input.onchange = () => resolve(input.files[0]);
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+}
+
+async function encodeWorkbook(file) {
+  if (file.size > 23 * 1024 * 1024) throw new Error("工作簿过大，请选择 23 MB 以内的文件");
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}

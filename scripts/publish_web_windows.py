@@ -76,11 +76,11 @@ def publish(version, exe):
     with tempfile.TemporaryDirectory() as tmp:
         paths = []
         checks = []
-        for name, data in files.items():
-            file = Path(tmp)/name
+        for filename, data in files.items():
+            file = Path(tmp)/filename
             file.write_bytes(data)
             paths.append(str(file))
-            checks.append(hashlib.sha256(data).hexdigest()+"  "+name)
+            checks.append(hashlib.sha256(data).hexdigest()+"  "+filename)
         ssh(f"mkdir -p {BASE}/v1 {BASE}/windows-x64 {BASE}/versions && mkdir -m 700 {staging}")
         subprocess.run(["scp", *SSH, *paths, HOST+":"+staging+"/"], check=True)
         commands = ["set -eu", "cd "+staging,

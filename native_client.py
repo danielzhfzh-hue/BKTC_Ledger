@@ -1,6 +1,7 @@
 """Native WebKit / WebView2 window; business data stays in the local service."""
 import argparse
 import os
+import queue
 from pathlib import Path
 import sys
 import threading
@@ -10,21 +11,71 @@ import local_web
 import updater
 
 
+class CloseGuard:
+    """Return immediately to Cocoa/WinForms before querying their UI thread."""
+
+    def __init__(self, window):
+        self.window = window
+        self.pending = threading.Lock()
+        self.approved = threading.Event()
+
+    def closing(self):
+        # WinForms calls FormClosing again for destroy(). Cocoa closes directly.
+        if self.approved.is_set():
+            return True
+        if self.pending.acquire(blocking=False):
+            threading.Thread(target=self._decide, daemon=True).start()
+        return False
+
+    def _read_state(self, result):
+        try:
+            # run_js executes a fixed expression directly, without CSP-blocked eval().
+            value = self.window.run_js("""
+                (() => {
+                    if (typeof state === 'undefined') return 'unknown';
+                    if (state._saving || state._quoteSaving) {
+                        toast('正在保存，请稍后再退出', 'error');
+                        return 'saving';
+                    }
+                    return state.dirty || state.quoteDirty ? 'dirty' : 'clean';
+                })()
+            """)
+        except Exception:
+            value = 'unknown'
+        result.put(value)
+
+    def _decide(self):
+        try:
+            result = queue.Queue(maxsize=1)
+            threading.Thread(target=self._read_state, args=(result,), daemon=True).start()
+            try:
+                status = result.get(timeout=3)
+            except queue.Empty:
+                status = 'unknown'
+            if status == 'saving':
+                return
+            if status != 'clean':
+                message = ('还有未保存的修改，仍要关闭吗？' if status == 'dirty' else
+                           '无法确认保存状态，退出可能丢失修改。仍要关闭吗？')
+                if not self.window.create_confirmation_dialog(app.APP_DISPLAY_NAME, message):
+                    return
+            self.approved.set()
+            try:
+                self.window.destroy()
+            except Exception:
+                self.approved.clear()
+                raise
+        finally:
+            self.pending.release()
+
+
 def show(url, service=None, parent=None):
     import webview
     webview.settings["ALLOW_DOWNLOADS"] = True
     window = webview.create_window(app.APP_DISPLAY_NAME, url, width=1380, height=890,
                                    min_size=(980, 640), text_select=True)
 
-    def closing():
-        try:
-            dirty = window.evaluate_js("Boolean(typeof state !== 'undefined' && (state.dirty || state.quoteDirty || state._saving))")
-            if dirty:
-                return window.create_confirmation_dialog(app.APP_DISPLAY_NAME, "还有未保存的修改，仍要关闭吗？")
-        except Exception:
-            pass
-
-    window.events.closing += closing
+    window.events.closing += CloseGuard(window).closing
     if service or parent:
         def wait():
             if service:

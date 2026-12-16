@@ -14,6 +14,8 @@ import time
 import app
 import local_web
 import updater
+import windows_updates
+import update_feed
 
 
 def select_database(root, legacy):
@@ -96,6 +98,30 @@ def run_host(root, args):
             logging.warning("Update offline: %s", exc)
             if manual:
                 message("检查失败，继续使用本地界面。\n" + str(exc), 48)
+    installer_lock = threading.Lock()
+    def check_installer():
+        if not installer_lock.acquire(False):
+            return
+        try:
+            asset = windows_updates.latest()
+            version = asset["version"]
+            if update_feed.version_tuple(version) <= update_feed.version_tuple(app.__version__):
+                message("本地服务已是最新版本。")
+                return
+            if message(f"发现服务 v{version}，是否下载并校验安装包？", 4) != 6:
+                return
+            target = windows_updates.download(asset, root)
+            if server.pages:
+                message(f"请先保存并关闭所有网页，再退出服务运行安装包。\n{target}")
+            elif message("安装包已校验。现在退出服务并启动安装吗？", 4) == 6:
+                pending.append(target)
+                server.stop.set()
+        except Exception as exc:
+            message("服务更新失败，未更换当前程序。\n" + str(exc), 48)
+        finally:
+            installer_lock.release()
+    pending = []
+
     def updates():
         while not server.stop.wait(20):
             check()
@@ -117,6 +143,7 @@ def run_host(root, args):
         item("打开数据库目录", lambda: os.startfile(str(Path(api.database_path).parent))),
         item("立即备份", backup),
         item("检查界面更新", lambda: threading.Thread(target=check, args=(True,), daemon=True).start()),
+        item("检查服务更新", lambda: threading.Thread(target=check_installer, daemon=True).start()),
         item("登录时启动", lambda: autorun(not autorun()), checked=lambda _: autorun()),
         item("撤销浏览器授权", revoke),
         item("查看运行日志", lambda: os.startfile(str(root / "service.log"))),
@@ -143,7 +170,9 @@ def run_host(root, args):
     with server:
         icon.run(ready)
     lock.close()
-    if restart.is_set():
+    if pending:
+        subprocess.Popen([str(pending[0])], cwd=root)
+    elif restart.is_set():
         subprocess.Popen([sys.executable, "--background"], env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
 
 

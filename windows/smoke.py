@@ -13,6 +13,8 @@ import winreg
 
 import psutil
 
+sys.stdout.reconfigure(encoding="utf-8")
+
 assert os.environ.get("GITHUB_ACTIONS") == "true"
 local = Path(os.environ["LOCALAPPDATA"])
 root = local / "BKTC_LedgerWeb"
@@ -34,13 +36,15 @@ def rpc(token, method, args=None):
 
 
 def wait_ready():
-    for i in range(60):
+    for i in range(35):
         try:
-            with urllib.request.urlopen(origin, timeout=2) as response:
+            with urllib.request.urlopen(origin, timeout=.4) as response:
                 assert b"Ledger Web" in response.read()
             break
         except OSError:
-            time.sleep(.5)
+            if i > 4 and not any(p.info["name"] == "LedgerWeb.exe" for p in psutil.process_iter(["name"])):
+                raise RuntimeError("service exited before ready")
+            time.sleep(.45)
     else:
         raise RuntimeError("Startup timeout")
     token = rpc(device, "connect")["token"]
@@ -70,6 +74,7 @@ def auto():
 try:
     start = time.monotonic()
     subprocess.run([str(setup), *flags, "/LOG=install.log"], check=True, timeout=100)
+    print("Setup installed")
     assert exe.exists()
     assert auto() == f'"{exe}" --background', auto()
     assert (Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Ledger Web.lnk").exists()

@@ -171,6 +171,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class LedgerService(ThreadingHTTPServer):
     daemon_threads = False
+    allow_reuse_address = os.name != "nt"  # Windows uses exclusive bind instead.
 
     def __init__(self, api, ui, cache, version, preview=False, *, resident=None, port=0):
         self.resident = resident

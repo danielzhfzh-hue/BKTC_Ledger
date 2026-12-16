@@ -77,11 +77,11 @@ class WebOnlyTests(unittest.TestCase):
         key = Ed25519PrivateKey.generate()
         pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         with patch.object(update_feed, "RELEASE_PUBLIC_KEY", base64.b64encode(pub)):
-            raw = package(UI, "1.16.1", key)
+            raw = package(UI, "1.16.2", key)
             with patch.object(update_feed, "open_url", return_value=io.BytesIO(raw)):
-                self.assertEqual(self.server.assets.check(), "1.16.1")
-            self.assertEqual(web_assets.Assets(UI, self.cache, app.__version__).version, "1.16.1")
-            broken = raw.replace(b"1.16.1", b"1.16.2")
+                self.assertEqual(self.server.assets.check(), "1.16.2")
+            self.assertEqual(web_assets.Assets(UI, self.cache, app.__version__).version, "1.16.2")
+            broken = raw.replace(b"1.16.2", b"1.16.3")
             with patch.object(update_feed, "open_url", return_value=io.BytesIO(broken)):
                 with self.assertRaises(Exception):
                     self.server.assets.check()

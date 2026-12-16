@@ -65,7 +65,7 @@ class Assets:
                     raw = response.read(LIMIT + 1)
             except urllib.error.HTTPError as exc:
                 if exc.code == 404:
-                    return self.version
+                    raise ValueError("此更新频道尚未发布") from exc
                 raise
             item = verify(raw)
             if update_feed.version_tuple(item["version"]) > update_feed.version_tuple(self.version):

@@ -1,0 +1,32 @@
+name: Windows Web installer
+on:
+  push:
+    branches: [feature/web-only-1.16]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - run: python -m pip install -r requirements.txt pyinstaller pystray==0.19.5 psutil
+      - run: python -m PyInstaller --clean --noconfirm --windowed --onedir --name LedgerWeb --hidden-import pystray._win32 --add-data "ui;ui" windows_host.py
+      - name: Compile installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc windows\ledger.iss
+      - name: Install and verify
+        run: python -u windows/smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LedgerWeb-Windows-x64
+          path: installer/*.exe
+          if-no-files-found: error
+      - run: python -m unittest discover -s tests -q

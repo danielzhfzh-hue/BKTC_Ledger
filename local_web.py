@@ -1,5 +1,8 @@
 """Process-local Ledger service, with separate revision state for every browser page."""
 import json
+import hashlib
+import os
+import socket
 import secrets
 import select
 import threading
@@ -148,9 +151,9 @@ class Handler(BaseHTTPRequestHandler):
                         if srv.stop.is_set() or token not in srv.pages:
                             return
                         if select.select([self.connection], [], [], 1)[0]:
-                            page.expires = time.monotonic() + 1800 - 1797
+                            page.expires = time.monotonic() + 3
                             return
-                    result = True
+                    result = {"web": srv.assets.version, "revision": database.get_revision(page.api.database_path)}
                 elif name == "disconnect":
                     srv.pages.pop(token, None)
                     page.close()
@@ -169,7 +172,9 @@ class Handler(BaseHTTPRequestHandler):
 class LedgerService(ThreadingHTTPServer):
     daemon_threads = False
 
-    def __init__(self, api, ui, cache, version, preview=False):
+    def __init__(self, api, ui, cache, version, preview=False, *, resident=None, port=0):
+        self.resident = resident
+        self.invites = {}
         self.preview = preview
         self.api = api
         self.stop = threading.Event()
@@ -178,7 +183,15 @@ class LedgerService(ThreadingHTTPServer):
         self.key = secrets.token_urlsafe(32)
         self.pages = {}
         self.guard = threading.Lock()
-        super().__init__(("127.0.0.1", 0), Handler)
+        super().__init__(("127.0.0.1", port), Handler, bind_and_activate=False)
+        try:
+            if os.name == "nt":
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            self.server_bind()
+            self.server_activate()
+        except Exception:
+            self.server_close()
+            raise
         self.host = "127.0.0.1:" + str(self.server_port)
         self.origin = "http://" + self.host
         self.thread = threading.Thread(target=self.serve_forever, daemon=True)
@@ -186,27 +199,64 @@ class LedgerService(ThreadingHTTPServer):
     def url(self):
         return self.origin + "/#" + self.key
 
-    def connect(self, key):
-        if not secrets.compare_digest(self.key, key):
-            raise ValueError("请通过 Ledger Web 启动本地网页")
+    def pair_url(self):
         with self.guard:
+            self.invites = {k: t for k, t in self.invites.items() if t > time.monotonic()}
+            code = secrets.token_urlsafe(32)
+            self.invites[code] = time.monotonic() + 90
+            return self.origin + "/#" + code
+
+    def revoke(self):
+        with self.guard:
+            (self.resident / "browsers.json").unlink(missing_ok=True)
+            self.invites.clear()
+            pages = list(self.pages.values())
+            self.pages.clear()
+        for page in pages:
+            page.close()
+
+    def authorize(self, key):
+        if self.resident is None:
+            if not secrets.compare_digest(self.key, key):
+                raise ValueError("请通过 Ledger Web 启动本地网页")
+            return None
+        path = self.resident / "browsers.json"
+        known = json.loads(path.read_text()) if path.exists() else []
+        if self.invites.pop(key, 0) > time.monotonic():
+            device = secrets.token_urlsafe(32)
+            known.append(hashlib.sha256(device.encode()).hexdigest())
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(known[-64:]))
+            os.replace(tmp, path)
+            return device
+        if hashlib.sha256(key.encode()).hexdigest() not in known:
+            raise ValueError("请从 Windows 开始菜单或托盘打开 Ledger Web，授权当前浏览器")
+        return None
+
+    def connect(self, key):
+        with self.guard:
+            credential = self.authorize(key)
             if len(self.pages) >= 128:
                 raise ValueError("打开的页面过多，请重新启动 Ledger")
             api = type(self.api)(self.api.database_path, config_path=self.api.config_path,
                                  operator_name=self.api.operator_name)
             token = secrets.token_urlsafe(32)
             self.pages[token] = Page(api)
-            return {"token": token, "preview": self.preview}
+            return {"token": token, "preview": self.preview, "device": credential,
+                    "resident": self.resident is not None}
+
+    def prune(self):
+        for token, page in list(self.pages.items()):
+            if time.monotonic() > page.expires and not page.lock.locked():
+                self.pages.pop(token, None)
+                page.close()
+                self.last_close = time.monotonic()
 
     def wait(self):
         started = time.monotonic()
         while not self.stop.wait(1):
+            self.prune()
             now = time.monotonic()
-            for token, page in list(self.pages.items()):
-                if now > page.expires and not page.lock.locked():
-                    self.pages.pop(token, None)
-                    page.close()
-                    self.last_close = now
             if not self.pages and (now - (self.last_close or started) > (15 if self.last_close else 120)):
                 return
 

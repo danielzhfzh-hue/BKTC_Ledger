@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const key = location.hash.slice(1) || sessionStorage.getItem("ledgerAccess");
+  const key = location.hash.slice(1) || localStorage.getItem("ledgerBrowser") || sessionStorage.getItem("ledgerAccess") || "";
   if (location.hash) history.replaceState(null, "", "/");
   let token;
   async function request(name, args, credential = token) {
@@ -21,7 +21,8 @@
     try {
       const connection = await request("connect", [], key);
       token = connection.token;
-      sessionStorage.setItem("ledgerAccess", key);
+      if (connection.device) localStorage.setItem("ledgerBrowser", connection.device);
+      if (!connection.resident) sessionStorage.setItem("ledgerAccess", key);
       window.ledgerCall = async (name, args) => {
         if (name === "open_path") return downloadAttachment(await request("file", args));
         return request(name, args);
@@ -31,12 +32,31 @@
       document.querySelector(".erp-nav-brand small").textContent = label;
       $("webInfo").textContent = (connection.preview ? "测试副本与正式库、混合版相互独立。" : "") +
         "关闭最后一个标签页约 15 秒后停止本地服务。";
+      if (connection.resident) {
+        $("webInfo").textContent = "登录后常驻 · 按 Ctrl+D 收藏 " + location.origin + "/，关页后服务继续运行。";
+        $("stopWeb").textContent = "退出后台服务";
+      }
+      const banner = document.createElement("button");
+      banner.hidden = true;
+      banner.style.cssText = "position:fixed;bottom:32px;right:22px;z-index:120;background:#12634e;color:white;padding:10px 18px";
+      document.body.append(banner);
+      banner.onclick = () => {
+        if (state.dirty || state._saving || state.quoteDirty) return toast("有未保存的修改，请先保留修改再刷新", "error");
+        location.reload();
+      };
       let stopped = false;
       let timer;
       async function heartbeat() {
         if (stopped) return;
         try {
-          await request("heartbeat", []);
+          const info = await request("heartbeat", []);
+          if (info.web && window.ledgerWebVersion && info.web !== window.ledgerWebVersion) {
+            banner.textContent = "新界面 v" + info.web + " 已就绪 · 刷新";
+            banner.hidden = false;
+          } else if (info.revision > state.databaseInfo?.revision) {
+            banner.textContent = "其他页面已保存修改 · 刷新查看";
+            banner.hidden = false;
+          } else banner.hidden = true;
           timer = setTimeout(heartbeat, 100);
         } catch (_) {
           if (!stopped) setStatus("本地服务连接中断，请重新启动 Ledger Web", "error");
@@ -73,6 +93,7 @@
       });
       await startLedger();
     } catch (e) {
+      $("webInfo").textContent = String(e);
       setStatus(String(e), "error");
       toast(String(e), "error");
     }

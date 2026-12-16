@@ -1230,3 +1230,13 @@ main { scrollbar-gutter: stable; }
 .classic .erp-nav-item.active { border:0; color:white; background:#174c76; box-shadow:inset 3px 0 0 var(--teal); }
 @media(max-width:1180px) { .classic .classic-heading .brand-copy {display:none} }
 @media(max-width:900px) { .classic .classic-heading {display:none} }
+
+.erp-nav-brand img,.classic-heading img {border-radius:50%;flex-shrink:0}
+.erp-nav-brand small,.classic .erp-nav-brand small {letter-spacing:0;font-size:10px}
+#updatePanel {width:min(410px,90vw);padding:26px;border:0;border-radius:16px;color:var(--ink);box-shadow:0 16px 75px #0c263844}
+#updatePanel::backdrop {background:#11263d60}
+#updatePanel strong {font-size:18px}
+#updatePanel p {white-space:pre-line;line-height:1.7;color:#496175;margin:14px 0 20px}
+#updatePanel progress {width:100%;accent-color:#21529c;margin-bottom:18px}
+#updatePanel div {display:flex;gap:10px;justify-content:flex-end}
+#updatePanel [hidden],#stopWeb[hidden] {display:none!important}

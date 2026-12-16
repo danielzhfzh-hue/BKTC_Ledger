@@ -71,3 +71,19 @@ def latest_asset(key=None):
     asset = dict(asset)
     asset['url'] = UPDATE_BASE_URL + '/versions/' + asset['version'] + '/' + name
     return asset
+
+
+def client_asset():
+    key = asset_key()
+    with open_url(UPDATE_BASE_URL + '/web-only/client/latest.json', timeout=15) as response:
+        payload = verify_manifest(json.loads(response.read(262144)))
+    if payload.get("kind") != "kanken-client":
+        raise ValueError("客户端更新频道不匹配")
+    asset = dict(payload['assets'][key])
+    version_tuple(asset['version'])
+    expected = {"macOS-arm64": "Kanken-arm64.tar.gz", "Windows-x86_64": "Kanken-x64.zip"}
+    if (asset["name"] != expected[key] or not re.fullmatch('[0-9a-f]{64}', asset['sha256'])
+            or not 0 < asset["size"] <= 512 * 1024**2):
+        raise ValueError("客户端更新包无效")
+    asset["url"] = UPDATE_BASE_URL + "/web-only/versions/" + asset["version"] + "/" + asset["name"]
+    return asset

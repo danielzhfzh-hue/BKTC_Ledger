@@ -310,7 +310,7 @@ def apply_update(state, *, wait_for_exit=_wait_for_exit, launch=subprocess.Popen
                 os.replace(live, previous)
                 break
             except PermissionError:
-                if not single or attempt == 60:
+                if (not single and os.name != "nt") or attempt == 60:
                     raise
                 time.sleep(.25)
         moved_old = True
@@ -322,6 +322,8 @@ def apply_update(state, *, wait_for_exit=_wait_for_exit, launch=subprocess.Popen
                 "--update-result-file", result_path]
         if state.get("database_path"):
             args.extend(["--database", state["database_path"]])
+        if state.get("background"):
+            args.append("--background")
         process = launch(args, cwd=target)
         deadline = time.monotonic() + health_timeout
         while not os.path.isfile(marker_path) and time.monotonic() < deadline:
@@ -371,6 +373,8 @@ def apply_update(state, *, wait_for_exit=_wait_for_exit, launch=subprocess.Popen
             old_args = [old_executable, "--update-result-file", result_path]
             if state.get("database_path"):
                 old_args.extend(["--database", state["database_path"]])
+            if state.get("background"):
+                old_args.append("--background")
             launch(old_args, cwd=target)
             if state.get("temporary_dir"):
                 shutil.rmtree(state["temporary_dir"], ignore_errors=True)
@@ -501,6 +505,9 @@ def cleanup_windows_helper(directory):
                 or (root / "BKTC_Ledger").resolve().parent != root):
             return
         (root / "BKTC_Ledger" / exe).unlink(missing_ok=True)
+        internal = root / "BKTC_Ledger" / "_internal"
+        if internal.is_dir() and not internal.is_symlink():
+            shutil.rmtree(internal)
         (root / "BKTC_Ledger").rmdir()
         (root / "update_state.json").unlink(missing_ok=True)
         root.rmdir()

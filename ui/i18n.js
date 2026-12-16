@@ -88,7 +88,7 @@
     "合同生效": "契約発効",
     "批次出货": "ロット出荷",
     "计划出货": "出荷予定",
-    "上海康肯销售订单管理系统": "上海康肯販売受注管理システム",
+    "上海康肯营业管理系统": "上海康肯販売受注管理システム",
     "文件状态": "ファイル状態",
     "本地 SQLite 关系数据库": "ローカル SQLite リレーショナルデータベース",
     "从数据库导出的 Excel 台账": "データベースから出力した Excel 台帳",
@@ -934,7 +934,7 @@
       if (root && root.nodeType === Node.TEXT_NODE) translateTextNode(root);
       else translateElement(root || document.documentElement);
       document.documentElement.lang = current === "ja" ? "ja" : "zh-CN";
-      document.title = window.ledgerPageTitle || (current === "ja" ? "上海康肯販売受注管理システム" : "上海康肯销售订单管理系统");
+      document.title = window.ledgerPageTitle || (current === "ja" ? "上海康肯販売受注管理システム" : "上海康肯营业管理系统");
       const sw = document.getElementById("langSwitch");
       if (sw) sw.value = current;
     } finally {

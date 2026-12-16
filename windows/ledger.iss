@@ -1,7 +1,8 @@
-#define Version "1.16.5"
+﻿#define Version "1.16.6"
 [Setup]
 AppId=BKTC.LedgerWeb.Windows
-AppName=Ledger Web
+AppName=上海康肯营业管理系统
+SetupIconFile=..\branding\app.ico
 AppVersion={#Version}
 AppPublisher=BKTC
 DefaultDirName={localappdata}\Programs\LedgerWeb
@@ -13,7 +14,7 @@ DisableProgramGroupPage=yes
 DisableWelcomePage=yes
 DisableReadyPage=yes
 DisableFinishedPage=yes
-UninstallDisplayIcon={app}\LedgerWeb.exe
+UninstallDisplayIcon={app}\runtime\LedgerWeb.exe
 OutputDir=..\installer
 OutputBaseFilename=LedgerWeb-{#Version}-Windows-x64-Setup
 Compression=lzma2
@@ -21,13 +22,17 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
+[InstallDelete]
+Type: files; Name: "{userdesktop}\Ledger Web.lnk"
+Type: files; Name: "{userprograms}\Ledger Web.lnk"
+Type: files; Name: "{app}\LedgerWeb.exe"
 [Files]
-Source: "..\dist\LedgerWeb\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "..\dist\LedgerWeb\*"; DestDir: "{app}\runtime"; Flags: recursesubdirs ignoreversion
 [Icons]
-Name: "{userprograms}\Ledger Web"; Filename: "{app}\LedgerWeb.exe"
-Name: "{userdesktop}\Ledger Web"; Filename: "{app}\LedgerWeb.exe"
+Name: "{userprograms}\上海康肯营业管理系统"; Filename: "{app}\runtime\LedgerWeb.exe"
+Name: "{userdesktop}\上海康肯营业管理系统"; Filename: "{app}\runtime\LedgerWeb.exe"
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LedgerWeb"; ValueData: """{app}\LedgerWeb.exe"" --background"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LedgerWeb"; ValueData: """{app}\runtime\LedgerWeb.exe"" --background"; Flags: uninsdeletevalue
 [Run]
-Filename: "{app}\LedgerWeb.exe"; Flags: nowait skipifsilent
-Filename: "{app}\LedgerWeb.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\runtime\LedgerWeb.exe"; Flags: nowait skipifsilent
+Filename: "{app}\runtime\LedgerWeb.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent

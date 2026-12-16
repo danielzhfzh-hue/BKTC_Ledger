@@ -46,6 +46,47 @@ class Page:
             raise ValueError("网页版仅使用本次启动的数据库，请刷新页面")
         if not self.loaded and name != "load_state":
             raise ValueError("请先加载台账")
+        if service.platform and name == "client_check":
+            return self.api.check_update()
+        if service.platform and name == "client_download":
+            if len(args) != 1:
+                raise ValueError("缺少版本号")
+            if getattr(self, "downloading", False):
+                raise RuntimeError("正在下载")
+            self.downloading = True
+            self.download_error = ""
+            self.api._update_progress = {}
+            def download():
+                try:
+                    self.api.download_update(args[0])
+                except Exception as exc:
+                    self.download_error = str(exc) or "下载校验失败"
+                finally:
+                    self.downloading = False
+            threading.Thread(target=download, daemon=True).start()
+            return True
+        if service.platform and name == "client_progress":
+            return dict(self.api.update_progress(), running=getattr(self, "downloading", False),
+                        error=getattr(self, "download_error", ""))
+        if service.platform and name == "client_result":
+            return self.api.get_update_result()
+        if service.platform and name == "client_install":
+            with service.guard:
+                if len(service.pages) != 1 or service.installing:
+                    raise RuntimeError("请先保存并关闭其他客户端或浏览器标签页，再重试")
+                if not self.api._ready_package or getattr(self, "downloading", False):
+                    raise ValueError("更新包尚未就绪")
+                asset = self.api._ready_package[0]
+                if args != [asset["version"]]:
+                    raise ValueError("更新版本不一致")
+                service.installing = True
+            try:
+                self.api._close_for_update = service.stop.set
+                self.api.background_update = service.platform == "windows" and not self.native
+                return self.api.install_update(asset["url"], "", asset["name"], asset["version"], prepared=True)
+            except Exception:
+                service.installing = False
+                raise
         if name == "check_web_update":
             return service.assets.check()
         if name == "stop":
@@ -161,8 +202,12 @@ class Handler(BaseHTTPRequestHandler):
                     srv.last_close = time.monotonic()
                     result = True
                 else:
+                    if srv.installing:
+                        raise RuntimeError("正在更新，请等待重启")
                     queued = time.perf_counter()
                     with page.lock:
+                        if srv.installing:
+                            raise RuntimeError("正在更新，请等待重启")
                         started = time.perf_counter()
                         result = page.call(name, args, srv)
                     if name in ("load_state", "get_erp_workspace", "list_master_data"):
@@ -180,12 +225,16 @@ class LedgerService(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"  # Windows uses exclusive bind instead.
 
     def __init__(self, api, ui, cache, version, preview=False, *, resident=None, port=0):
+        self.platform = None
+        self.installing = False
+        self.native_invites = set()
         self.resident = resident
         self.invites = {}
         self.preview = preview
         self.api = api
         self.stop = threading.Event()
         self.last_close = None
+        self.version = version
         self.assets = web_assets.Assets(ui, cache, version)
         self.key = secrets.token_urlsafe(32)
         self.pages = {}
@@ -206,11 +255,14 @@ class LedgerService(ThreadingHTTPServer):
     def url(self):
         return self.origin + "/#" + self.key
 
-    def pair_url(self):
+    def pair_url(self, native=False):
         with self.guard:
             self.invites = {k: t for k, t in self.invites.items() if t > time.monotonic()}
             code = secrets.token_urlsafe(32)
+            self.native_invites.intersection_update(self.invites)
             self.invites[code] = time.monotonic() + 90
+            if native:
+                self.native_invites.add(code)
             return self.origin + "/#" + code
 
     def revoke(self):
@@ -242,14 +294,23 @@ class LedgerService(ThreadingHTTPServer):
 
     def connect(self, key):
         with self.guard:
+            if self.installing:
+                raise RuntimeError("正在更新，请稍后重试")
+            native = self.platform == "mac" or key in self.native_invites
+            self.native_invites.discard(key)
             credential = self.authorize(key)
             if len(self.pages) >= 128:
                 raise ValueError("打开的页面过多，请重新启动 Ledger")
             api = type(self.api)(self.api.database_path, config_path=self.api.config_path,
                                  operator_name=self.api.operator_name)
             token = secrets.token_urlsafe(32)
+            api.client_updates = bool(self.platform)
+            api.update_health_marker = self.api.update_health_marker
+            api.update_result_file = self.api.update_result_file
+            self.api.update_health_marker = None
             self.pages[token] = Page(api)
-            return {"token": token, "preview": self.preview, "device": credential,
+            self.pages[token].native = native
+            return {"token": token, "version": self.version, "platform": self.platform, "native": native, "preview": self.preview, "device": credential,
                     "resident": self.resident is not None}
 
     def prune(self):

@@ -14,8 +14,7 @@ import time
 import app
 import local_web
 import updater
-import windows_updates
-import update_feed
+import native_client
 
 
 def select_database(root, legacy):
@@ -49,13 +48,13 @@ def autorun(value=None):
 
 
 def message(text, flags=0):
-    return ctypes.windll.user32.MessageBoxW(None, str(text), "Ledger Web", flags)
+    return ctypes.windll.user32.MessageBoxW(None, str(text), "上海康肯营业管理系统", flags)
 
 
 def run_host(root, args):
     import msvcrt
     import pystray
-    from PIL import Image, ImageDraw
+    from PIL import Image
     lock = (root / "instance.lock").open("a+b")
     lock.seek(0)
     command = root / "open.request"
@@ -67,6 +66,10 @@ def run_host(root, args):
         return
     command.unlink(missing_ok=True)
     api = select_database(root, app._default_config_path())
+    updater.finish_cleanup(str(root), str(Path(sys.executable).parent))
+    cleanup = threading.Timer(20, updater.cleanup_windows_helper, [root])
+    cleanup.daemon = True
+    cleanup.start()
     port = int((root / "port.txt").read_text().strip()) if (root / "port.txt").exists() else 18765
     if not 1024 <= port <= 65535:
         raise ValueError("端口范围为 1024 至 65535")
@@ -75,10 +78,18 @@ def run_host(root, args):
                                          app.__version__, resident=root, port=port)
     except OSError as exc:
         raise RuntimeError(f"无法监听本机端口 {port}。请关闭占用程序，或修改 {root / 'port.txt'} 后重启。") from exc
-    image = Image.new("RGB", (64, 64), "#106451")
-    ImageDraw.Draw(image).line([(20, 12), (20, 48), (48, 48)], fill="white", width=9)
+    server.platform = "windows"
+    image = Image.open(Path(app.APP_DIR) / "branding/nav.png").convert("RGBA")
     def open_page():
-        os.startfile(server.pair_url())
+        if server.installing:
+            return
+        client = subprocess.Popen([sys.executable, "--client", server.pair_url(native=True),
+                                   "--parent", str(os.getpid())], cwd=root,
+                                  env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
+        def fallback():
+            if client.wait() and not server.stop.is_set():
+                os.startfile(server.pair_url())
+        threading.Thread(target=fallback, daemon=True).start()
     def backup():
         try:
             dest = root / "backups" / time.strftime("Ledger_%Y%m%d_%H%M%S.db")
@@ -88,43 +99,12 @@ def run_host(root, args):
             message(f"备份已保存\n{dest}")
         except Exception as exc:
             message(exc, 16)
-    def check(manual=False):
-        try:
-            version = server.assets.check()
-            logging.info("Web version %s", version)
-            if manual:
-                message(f"本地界面 v{version}。已打开的页面请保存后刷新。")
-        except Exception as exc:
-            logging.warning("Update offline: %s", exc)
-            if manual:
-                message("检查失败，继续使用本地界面。\n" + str(exc), 48)
-    installer_lock = threading.Lock()
-    def check_installer():
-        if not installer_lock.acquire(False):
-            return
-        try:
-            asset = windows_updates.latest()
-            version = asset["version"]
-            if update_feed.version_tuple(version) <= update_feed.version_tuple(app.__version__):
-                message("本地服务已是最新版本。")
-                return
-            if message(f"发现服务 v{version}，是否下载并校验安装包？", 4) != 6:
-                return
-            target = windows_updates.download(asset, root)
-            if server.pages:
-                message(f"请先保存并关闭所有网页，再退出服务运行安装包。\n{target}")
-            elif message("安装包已校验。现在退出服务并启动安装吗？", 4) == 6:
-                pending.append(target)
-                server.stop.set()
-        except Exception as exc:
-            message("服务更新失败，未更换当前程序。\n" + str(exc), 48)
-        finally:
-            installer_lock.release()
-    pending = []
-
     def updates():
         while not server.stop.wait(20):
-            check()
+            try:
+                logging.info("Web version %s", server.assets.check())
+            except Exception as exc:
+                logging.warning("Update offline: %s", exc)
             if server.stop.wait(43200):
                 break
     def revoke():
@@ -138,13 +118,13 @@ def run_host(root, args):
             restart.set()
         server.stop.set()
     item = pystray.MenuItem
-    icon = pystray.Icon("LedgerWeb", image, f"Ledger Web · {port}", pystray.Menu(
-        item("打开订单管理", open_page, default=True),
+    icon = pystray.Icon("LedgerWeb", image, f"上海康肯营业管理系统 · {port}", pystray.Menu(
+        item("打开客户端", open_page, default=True),
         item("本地服务 v" + app.__version__, None, enabled=False),
         item("打开数据库目录", lambda: os.startfile(str(Path(api.database_path).parent))),
         item("立即备份", backup),
-        item("检查界面更新", lambda: threading.Thread(target=check, args=(True,), daemon=True).start()),
-        item("检查服务更新", lambda: threading.Thread(target=check_installer, daemon=True).start()),
+        item("在浏览器打开", lambda: os.startfile(server.pair_url())),
+        item("检查更新", lambda: os.startfile(server.pair_url() + ":update")),
         item("登录时启动", lambda: autorun(not autorun()), checked=lambda _: autorun()),
         item("撤销浏览器授权", revoke),
         item("查看运行日志", lambda: os.startfile(str(root / "service.log"))),
@@ -163,6 +143,10 @@ def run_host(root, args):
             icon.stop()
     def ready(icon):
         icon.visible = True
+        if args.update_health_marker:
+            api.load_state()
+            updater.mark_healthy(args.update_health_marker, args.update_result_file,
+                                 app.__version__, api.database_path)
         logging.info("Ready on %s", server.origin)
         threading.Thread(target=supervise, daemon=True).start()
         threading.Thread(target=updates, daemon=True).start()
@@ -171,16 +155,25 @@ def run_host(root, args):
     with server:
         icon.run(ready)
     lock.close()
-    if pending:
-        subprocess.Popen([str(pending[0])], cwd=root)
-    elif restart.is_set():
+    if restart.is_set() and not server.installing:
         subprocess.Popen([sys.executable, "--background"], env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--background", action="store_true")
+    for name in ("apply-update", "update-health-marker", "update-result-file", "database", "client"):
+        parser.add_argument("--" + name)
+    parser.add_argument("--parent", type=int)
     args = parser.parse_args()
+    if args.apply_update:
+        sys.exit(updater.run_helper(args.apply_update))
+    if args.client:
+        import re
+        if not re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]+/#[A-Za-z0-9_-]+", args.client):
+            sys.exit(1)
+        native_client.show(args.client, parent=args.parent)
+        sys.exit(0)
     directory = Path(os.environ["LOCALAPPDATA"]) / "BKTC_LedgerWeb"
     directory.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",

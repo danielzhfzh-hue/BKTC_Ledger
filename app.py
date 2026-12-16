@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""上海康肯销售订单管理系统（本地网页服务，macOS / Windows 通用）。"""
+"""上海康肯营业管理系统（本地网页服务，macOS / Windows 通用）。"""
 import argparse
 import csv
 import errno
@@ -22,8 +22,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-__version__ = "1.16.5"
-APP_DISPLAY_NAME = "上海康肯销售订单管理系统"
+__version__ = "1.16.6"
+APP_DISPLAY_NAME = "上海康肯营业管理系统"
 REPO = "danielzhfzh-hue/BKTC_Ledger"
 CANONICAL_PROJECT_ROOT = "/Users/danielzhu/projects/订单整理/BKTC_Ledger"
 
@@ -907,22 +907,27 @@ class Api:
         dl = os.path.join(os.path.expanduser("~"), "Downloads")
         os.makedirs(dl, exist_ok=True)
         path = os.path.join(
-            dl, f"上海康肯销售订单管理系统_审计记录_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
+            dl, f"上海康肯营业管理系统_审计记录_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
         )
         database.export_audit_xlsx(path, result["events"])
         return {"ok": True, "path": path, "events": len(result["events"]),
                 "chain": result["chain"]}
 
+    def _latest(self):
+        if getattr(self, "client_updates", False):
+            return update_feed.client_asset()
+        return update_feed.latest_asset()
+
     def check_update(self):
         try:
-            asset = update_feed.latest_asset()
+            asset = self._latest()
             if not asset:
                 return {"current": __version__, "has_update": False,
                         "error": "当前系统架构尚未发布更新包"}
             return {"current": __version__, "latest": asset["version"],
                     "has_update": update_feed.version_tuple(asset["version"]) > update_feed.version_tuple(__version__),
                     "asset_name": asset["name"], "asset_url": asset["url"],
-                    "checksum_url": "", "notes": asset.get("notes", "")}
+                    "size": asset.get("size", 0), "checksum_url": "", "notes": asset.get("notes", "")}
         except Exception as exc:
             return {"current": __version__, "has_update": False,
                     "error": f"无法检查 VPS 更新（连接或签名校验失败）：{exc}"}
@@ -935,7 +940,7 @@ class Api:
             raise RuntimeError("已有更新任务正在运行")
         try:
             self._update_progress = {}
-            asset = update_feed.latest_asset()
+            asset = self._latest()
             if not asset or asset["version"] != version or update_feed.version_tuple(version) <= update_feed.version_tuple(__version__):
                 raise ValueError("版本已变化，请重新检查更新")
             if self._ready_package and self._ready_package[0] == asset:
@@ -986,10 +991,14 @@ class Api:
     def _find_release_app(unpacked, platform_name):
         root = Path(unpacked)
         if platform_name == "Windows":
+            if (root / "LedgerWeb.exe").is_file() and (root / "_internal").is_dir():
+                return str(root)
             matches = list(root.rglob("BKTC_Ledger.exe"))
             if not matches:
                 raise RuntimeError("更新包中未找到 BKTC_Ledger.exe")
             return str(matches[0].parent)
+        if (root / (APP_DISPLAY_NAME + ".app")).is_dir():
+            return str(root / (APP_DISPLAY_NAME + ".app"))
         matches = list(root.rglob("BKTC_Ledger.app"))
         if not matches:
             raise RuntimeError("更新包中未找到 BKTC_Ledger.app")
@@ -1008,7 +1017,7 @@ class Api:
     def _install_update(self, asset_url, asset_name, version, prepared):
         """Verify, stage and hand off to an isolated helper for atomic swap/rollback."""
         target_dir, executable_relative, platform_name = self._install_locations()
-        asset = update_feed.latest_asset()
+        asset = self._latest()
         if not asset or (asset["version"], asset["name"], asset["url"]) != (version, asset_name, asset_url):
             raise ValueError("更新清单已变化，请重新检查更新")
         if update_feed.version_tuple(version) <= update_feed.version_tuple(__version__):
@@ -1016,7 +1025,10 @@ class Api:
         if not os.path.isfile(self.database_path):
             raise RuntimeError(f"找不到当前数据库，已取消更新：{self.database_path}")
 
-        single = platform_name == "Windows"
+        client = getattr(self, "client_updates", False)
+        single = platform_name == "Windows" and not client
+        if client and platform_name == "Windows" and Path(target_dir).name != "runtime":
+            raise RuntimeError("请使用完整安装包更新")
         install_parent = target_dir if single else os.path.dirname(target_dir)
         result_root = os.path.dirname(os.path.abspath(self.config_path or _default_config_path()))
         os.makedirs(result_root, exist_ok=True)
@@ -1083,8 +1095,11 @@ class Api:
             helper_root = tempfile.mkdtemp(prefix="bktc-ledger-updater-")
             if platform_name == "Windows":
                 helper_app = os.path.join(helper_root, "BKTC_Ledger")
-                os.makedirs(helper_app)
-                shutil.copy2(sys.executable, helper_app)
+                if client:
+                    shutil.copytree(target_dir, helper_app)
+                else:
+                    os.makedirs(helper_app)
+                    shutil.copy2(sys.executable, helper_app)
                 helper_executable = os.path.join(
                     helper_app, os.path.basename(sys.executable)
                 )
@@ -1102,6 +1117,7 @@ class Api:
                 "xlsx_path": self.xlsx_path, "xlsx_backup": xlsx_backup,
                 "xlsx_existed": xlsx_existed, "version": version,
                 "temporary_dir": update_root, "stage_parent": stage_root,
+                "background": getattr(self, "background_update", False),
                 "single_exe": single, "preserve_local": not single, "backup_dir": backup_dir,
             }
             with open(state_path, "w", encoding="utf-8") as state_file:
@@ -1114,7 +1130,8 @@ class Api:
                 subprocess.Popen(command, cwd=helper_root, creationflags=flags,
                                  env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
             else:
-                subprocess.Popen(command, cwd=helper_root, start_new_session=True)
+                subprocess.Popen(command, cwd=helper_root, start_new_session=True,
+                                 env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
             threading.Timer(1.0, self._close_for_update).start()
             return {"ok": True, "version": version}
         except Exception:

@@ -18,7 +18,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 assert os.environ.get("GITHUB_ACTIONS") == "true"
 local = Path(os.environ["LOCALAPPDATA"])
 root = local / "BKTC_LedgerWeb"
-exe = local / "Programs/LedgerWeb/LedgerWeb.exe"
+exe = local / "Programs/LedgerWeb/runtime/LedgerWeb.exe"
 setup = next(Path("installer").glob("*.exe"))
 origin = "http://127.0.0.1:18765"
 device = secrets.token_urlsafe(32)
@@ -35,11 +35,11 @@ def rpc(token, method, args=None):
         return json.load(response)["value"]
 
 
-def wait_ready(version="1.16.5"):
+def wait_ready(version="1.16.6"):
     for i in range(35):
         try:
             with urllib.request.urlopen(origin, timeout=.4) as response:
-                assert b"Ledger Web" in response.read()
+                assert b"erpSidebar" in response.read()
             break
         except OSError:
             if i > 4 and not any(p.info["name"] == "LedgerWeb.exe" for p in psutil.process_iter(["name"])):
@@ -72,11 +72,11 @@ def auto():
 
 
 try:
-    previous = Path("previous/LedgerWeb-1.16.2-Windows-x64-Setup.exe")
+    previous = Path("previous/LedgerWeb-1.16.5-Windows-x64-Setup.exe")
     if previous.exists():
-        assert hashlib.sha256(previous.read_bytes()).hexdigest() == "a60919e5581a3735b6f95323fcca20e68e03ccfff9e14ac496ed5bf457c68ab3"
+        assert hashlib.sha256(previous.read_bytes()).hexdigest() == "166f24562698dbe81692a1b6c662da8f452a00ed75125d045a8ead095aec6931"
         subprocess.run([str(previous), *flags], check=True, timeout=100)
-        token, old = wait_ready("1.16.2")
+        token, old = wait_ready("1.16.5")
         rpc(token, "set_operator_name", ["Upgrade-check"])
         stop(token)
     start = time.monotonic()
@@ -84,11 +84,11 @@ try:
     print("Setup installed")
     assert exe.exists()
     assert auto() == f'"{exe}" --background', auto()
-    assert (Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Ledger Web.lnk").exists()
+    assert (Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/上海康肯营业管理系统.lnk").exists()
     token, state = wait_ready()
     if previous.exists():
         assert state["operator_name"] == "Upgrade-check" and old["database_path"] == state["database_path"]
-        print("In-place upgrade from 1.16.2 OK, profile, database path and browser credential retained")
+        print("In-place upgrade from 1.16.5 OK, profile, database path and browser credential retained")
     print("Install and first load seconds", time.monotonic() - start)
     db = Path(state["database_path"])
     rpc(token, "set_operator_name", ["CI-user"])
@@ -103,7 +103,7 @@ try:
     print("Idle CPU %", p.cpu_percent(interval=17), "RSS MiB", round(p.memory_info().rss / 1048576, 1))
     token, state = wait_ready()
     stop(token)
-    subprocess.run([str(exe.parent / "unins000.exe"), *flags], check=True, timeout=90)
+    subprocess.run([str(exe.parent.parent / "unins000.exe"), *flags], check=True, timeout=90)
     time.sleep(3)
     assert not exe.exists() and not auto() and db.exists()
     with sqlite3.connect(db) as con:

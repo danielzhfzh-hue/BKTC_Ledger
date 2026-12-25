@@ -602,8 +602,8 @@ footer { min-height: 34px; padding: 6px 22px; color: #3d4b56; background: #e8eef
 .noc-grid label.noc-full { grid-column: 1 / -1; }
 .noc-grid input, .noc-grid select { padding: 6px 8px; background: #fff; border: 1px solid var(--line-strong); border-radius: 4px; font: inherit; }
 .noc-jobrow { display: flex; gap: 6px; }
-.noc-jobrow input { flex: 1; }
-.noc-jobrow select { width: 64px; }
+.noc-jobrow input { flex: 1; min-width:0; }
+.noc-jobrow select { width: 88px; }
 .noc-term-actions { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; justify-content: flex-end; }
 .noc-term-actions select { width: min(220px, 28vw); }
 .noc-mini { min-height: 24px; padding: 2px 8px; font-size: 10px; }

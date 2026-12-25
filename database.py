@@ -2230,6 +2230,12 @@ def export_editable_workbook(database_path, workbook_path):
                 *[_excel_value(rec.get(field), field_type)
                   for field, field_type, *_ in editable],
             ])
+            # An identifier is literal text, even when it starts with =, +, - or @.
+            if "JOB No" in headers:
+                job_cell = ws.cell(ws.max_row, headers.index("JOB No") + 1)
+                job_cell.value = str(rec.get("JOB No") or "")
+                job_cell.data_type = "s"
+                job_cell.number_format = "@"
         ws.column_dimensions["A"].hidden = True
         ws.freeze_panes = "B2"
         ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(2, ws.max_row)}"
@@ -2320,7 +2326,7 @@ def _cell_value(cell, field, field_type, table, row_number):
             ) from exc
         return int(round(number)) if field_type == core.INT else number
     text = str(value)
-    if len(text) > 1 and text[0] == "'" and text[1] in "=+-@":
+    if field != "JOB No" and len(text) > 1 and text[0] == "'" and text[1] in "=+-@":
         text = text[1:]
     return text
 

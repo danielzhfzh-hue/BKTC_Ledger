@@ -97,7 +97,7 @@ function fillTerms(rows) {
 }
 ''' + self.functions("s", "esc", "fieldsOf", "val", "parseDateInput", "updateRec",
                       "markAuditAction", "openEntryModal", "closeEntryModal",
-                      "renderContractEntry", "commitContractEntry", "finishEntryCommit",
+                      "renderContractEntry", "jobNoError", "commitContractEntry", "finishEntryCommit",
                       "customerForJob", "entryJobOptions", "entryJobSection",
                       "readEntryTerms", "commitPaymentTermsEntry", "tryCascadeDelete")
 
@@ -247,7 +247,7 @@ const before = JSON.stringify(state.data);
 openEntryModal("合同订单", {job:"26BS001", returnToOrder:true});
 for (const values of [
   {"JOB No":"26BS002", "客户":"客户"},
-  {"JOB No":"bad-job", "客户":"客户"},
+  {"JOB No":"   ", "客户":"客户"},
   {"JOB No":"26BS003", "客户":""},
   {"JOB No":"26BS003", "客户":"客户", "合同生效日":"20260230"}
 ]) {
@@ -265,7 +265,7 @@ for (const values of [
 const record = state.data["合同订单"][0];
 record["设备型号"] = "自动型号"; record["总台数"] = 1;
 openEntryModal("合同订单", {job:"26BS001", returnToOrder:true});
-fillContract({...record, "JOB No":"26DS009", "客户":"新客户", "担当者":"新担当者",
+fillContract({...record, "JOB No":"mix-00X/9.1#A", "客户":"新客户", "担当者":"新担当者",
   "订单内容":"新内容", "发货方式":"陆运", "发货地点":"上海", "送货地点":"合肥",
   "币种":"JPY", "来源报价ID":"quote-existing", "来源报价单号":"Q-001",
   "合同生效日":"20261105", "备注":"新备注"});
@@ -273,7 +273,7 @@ fillContract({...record, "JOB No":"26DS009", "客户":"新客户", "担当者":"
 state.data["合同订单"].unshift({"记录ID":"other", "JOB No":"26BS002", "客户":"其他客户"});
 commitContractEntry();
 assert.deepEqual(errors, []);
-assert.equal(record["JOB No"], "26DS009");
+assert.equal(record["JOB No"], "mix-00X/9.1#A");
 assert.equal(record["记录ID"], "contract-1");
 assert.deepEqual(record["关联合同"], ["remote-link"]);
 assert.equal(record["合同生效日"], "2026-11-05");
@@ -283,10 +283,10 @@ assert.equal(record["设备型号"], "自动型号");
 assert.equal(record["总台数"], 1);
 assert.equal(state.data["合同订单"][0]["客户"], "其他客户");
 for (const table of Object.keys(state.schema).filter(t => t !== "合同订单")) {
-  assert.ok(state.data[table].every(row => row["JOB No"] === "26DS009"), table);
+  assert.ok(state.data[table].every(row => row["JOB No"] === "mix-00X/9.1#A"), table);
 }
-assert.deepEqual([...state.jobFilter], ["26DS009"]);
-assert.deepEqual(focused, ["26DS009", "总览"]);
+assert.deepEqual([...state.jobFilter], ["mix-00X/9.1#A"]);
+assert.deepEqual(focused, ["mix-00X/9.1#A", "总览"]);
 assert.equal(state.tab, "订单中心");
 assert.ok(state.auditActions.has("edit_order"));
 assert.equal(state.dirty, true);

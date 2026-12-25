@@ -450,15 +450,19 @@ function renderCounts() {
   }
 }
 
+function jobNoError(job) {
+  if (!s(job).trim()) return "JOB No 不能为空";
+  return /[\x00-\x1f\x7f-\x9f]/.test(job) ? "JOB No 不能包含控制字符" : "";
+}
+
 function validateAll() {
   const issues = [];
   if (!state.data) return issues;
   const jobs = new Set();
   for (const c of state.data["合同订单"]) {
-    const job = String(c["JOB No"] || "");
-    if (!/^\d{2}(BS|DS)\d{3}$/.test(job)) {
-      issues.push({ severity: "error", msg: `合同 JOB No 格式不正确：${c["JOB No"]}` });
-    }
+    const job = s(c["JOB No"]).trim();
+    const msg = jobNoError(job);
+    if (msg) issues.push({ severity: "error", msg });
     if (jobs.has(job)) issues.push({ severity: "error", msg: `合同 JOB No 重复：${job}` });
     jobs.add(job);
   }
@@ -481,7 +485,7 @@ function validateAll() {
       }
     }
   }
-  const sums = {};
+  const sums = Object.create(null);
   for (const t of state.data["付款条件"]) {
     if (!s(t["款类"])) continue; // 空占位行不参与比例校验
     sums[t["JOB No"]] = (sums[t["JOB No"]] || 0) + Number(t["比例%"] || 0);
@@ -491,7 +495,7 @@ function validateAll() {
       issues.push({ severity: "error", msg: `${job} 付款条件比例合计 ${total}% ≠ 100%` });
     }
   }
-  const termKinds = {};
+  const termKinds = Object.create(null);
   for (const term of state.data["付款条件"]) {
     const job = s(term["JOB No"]), kind = s(term["款类"]);
     if (kind) (termKinds[job] ||= new Set()).add(kind);
@@ -512,7 +516,7 @@ function validateAll() {
       issues.push({ severity: "warning", msg: `${job} 设备台账存在空製造番号（新建占位行待补）` });
       continue;
     }
-    const k1 = job + "|" + ser, k2 = k1 + "|" + ki;
+    const k1 = job + "\u0001" + ser, k2 = k1 + "\u0001" + ki;
     if (seen.has(k1) && !(job === "23BS004" && (ser === "23BS004-058" || ser === "23BS004-061"))) {
       issues.push({ severity: "warning", msg: `製造番号重复：${job} ${ser}` });
     }
@@ -524,21 +528,21 @@ function validateAll() {
   }
   const shipmentKeys = new Set();
   for (const x of state.data["发货批次"]) {
-    const key = s(x["JOB No"]) + "|" + s(x["发货批次"]);
+    const key = s(x["JOB No"]) + "\u0001" + s(x["发货批次"]);
     if (!s(x["发货批次"])) issues.push({ severity: "error", msg: `${s(x["JOB No"])} 发货批次名称不能为空` });
     if (shipmentKeys.has(key)) issues.push({ severity: "error", msg: `发货批次业务键重复：${s(x["JOB No"])} ${s(x["发货批次"])}` });
     shipmentKeys.add(key);
   }
-  const devBatches = new Set(state.data["设备台账"].map((d) => d["JOB No"] + "|" + d["发货批次"]));
+  const devBatches = new Set(state.data["设备台账"].map((d) => d["JOB No"] + "\u0001" + d["发货批次"]));
   for (const d of state.data["设备台账"]) {
-    const batch = s(d["发货批次"]), key = s(d["JOB No"]) + "|" + batch;
+    const batch = s(d["发货批次"]), key = s(d["JOB No"]) + "\u0001" + batch;
     if (batch && !shipmentKeys.has(key)) {
       issues.push({ severity: "error", msg: `${s(d["JOB No"])} 设备引用了不存在的发货批次：${batch}` });
     }
   }
   const deviceSerials = new Set(state.data["设备台账"]
     .filter((d) => s(d["製造番号"]))
-    .map((d) => s(d["JOB No"]) + "|" + s(d["製造番号"])));
+    .map((d) => s(d["JOB No"]) + "\u0001" + s(d["製造番号"])));
   const jobsWithDevices = new Set(state.data["设备台账"].map((d) => s(d["JOB No"])));
   for (const table of ["开票记录", "回款记录"]) {
     for (const rec of state.data[table]) {
@@ -552,19 +556,19 @@ function validateAll() {
         }
       }
       for (const batch of coverageValues(rec["覆盖批次"])) {
-        if (!shipmentKeys.has(job + "|" + batch)) {
+        if (!shipmentKeys.has(job + "\u0001" + batch)) {
           issues.push({ severity: "error", msg: `${table} ${job} 覆盖了不存在的批次：${batch}` });
         }
       }
       for (const serial of coverageValues(rec["覆盖製造番号"])) {
-        if (!deviceSerials.has(job + "|" + serial)) {
+        if (!deviceSerials.has(job + "\u0001" + serial)) {
           issues.push({ severity: "error", msg: `${table} ${job} 覆盖了不存在的製造番号：${serial}` });
         }
       }
     }
   }
   for (const x of state.data["发货批次"]) {
-    if (!devBatches.has(x["JOB No"] + "|" + x["发货批次"])) {
+    if (!devBatches.has(x["JOB No"] + "\u0001" + x["发货批次"])) {
       issues.push({ severity: "warning", msg: `${x["JOB No"]} 批次 ${x["发货批次"]} 无设备，生成后不会显示（请补设备或删除）` });
     }
   }
@@ -787,13 +791,13 @@ function recomputeDerived() {
   // 镜像 core.derive()：前端即时显示，保存时后端再权威计算。
   const d = state.data;
   if (!d) return;
-  const customerByJob = {};
+  const customerByJob = Object.create(null);
   for (const c of d["合同订单"]) customerByJob[s(c["JOB No"])] = s(c["客户"]);
   for (const table of ["付款条件", "设备台账", "发货批次", "开票记录", "回款记录"]) {
     for (const rec of d[table]) rec["客户"] = customerByJob[s(rec["JOB No"])] || "";
   }
 
-  const devBy = {}, devicesByJob = {};
+  const devBy = {}, devicesByJob = Object.create(null);
   for (const dev of d["设备台账"]) {
     const job = s(dev["JOB No"]);
     (devBy[job + "\u0001" + s(dev["发货批次"])] ||= []).push(dev);
@@ -807,7 +811,7 @@ function recomputeDerived() {
     x["覆盖製造番号"] = devs.map((v) => s(v["製造番号"])).filter(Boolean).join(";");
   }
 
-  const cnt = {}, models = {}, termsByJob = {};
+  const cnt = Object.create(null), models = Object.create(null), termsByJob = Object.create(null);
   for (const t of d["付款条件"]) (termsByJob[s(t["JOB No"])] ||= []).push(t);
   for (const dev of d["设备台账"]) {
     const job = s(dev["JOB No"]);
@@ -865,7 +869,7 @@ function recomputeDerived() {
     }
   }
 
-  const invoicesByJob = {}, paymentsByJob = {};
+  const invoicesByJob = Object.create(null), paymentsByJob = Object.create(null);
   for (const inv of d["开票记录"]) (invoicesByJob[s(inv["JOB No"])] ||= []).push(inv);
   for (const pay of d["回款记录"]) (paymentsByJob[s(pay["JOB No"])] ||= []).push(pay);
   const coveredDevices = (rec, jobDevices) => jobDevices.filter((dev) =>
@@ -1486,7 +1490,7 @@ function renameBatch() {
   // 发货批次去重：同 (JOB, 批次) 保留有数据的那条（台数多/有出荷日的优先）
   const best = new Map();
   for (const x of state.data["发货批次"]) {
-    const k = x["JOB No"] + "|" + x["发货批次"];
+    const k = x["JOB No"] + "\u0001" + x["发货批次"];
     const cur = best.get(k);
     if (!cur || Number(x["台数"] || 0) > Number(cur["台数"] || 0) ||
         (Number(x["台数"] || 0) === Number(cur["台数"] || 0) && x["出荷日"] && !cur["出荷日"])) {
@@ -1867,7 +1871,7 @@ const PARENTS = {
   "合同订单": [],
 };
 const SHORT = { "合同订单": "合同", "发货批次": "批次", "付款条件": "条款", "设备台账": "设备", "开票记录": "开票", "回款记录": "回款" };
-let _contractByJob = {}, _batchByJobBatch = {}, _termByJobKind = {};
+let _contractByJob = Object.create(null), _batchByJobBatch = {}, _termByJobKind = {};
 let _unpaidRows = [];
 
 function querySchema(table) {
@@ -1914,17 +1918,17 @@ async function refreshUnpaidRows() {
   _unpaidRows = Array.isArray(rows) ? rows : (rows?.rows || []);
 }
 function buildLookups() {
-  _contractByJob = {};
+  _contractByJob = Object.create(null);
   for (const c of state.data["合同订单"]) _contractByJob[s(c["JOB No"])] = c;
   _batchByJobBatch = {};
-  for (const b of state.data["发货批次"]) _batchByJobBatch[s(b["JOB No"]) + "|" + s(b["发货批次"])] = b;
+  for (const b of state.data["发货批次"]) _batchByJobBatch[s(b["JOB No"]) + "\u0001" + s(b["发货批次"])] = b;
   _termByJobKind = {};
-  for (const t of state.data["付款条件"]) _termByJobKind[s(t["JOB No"]) + "|" + s(t["款类"])] = t;
+  for (const t of state.data["付款条件"]) _termByJobKind[s(t["JOB No"]) + "\u0001" + s(t["款类"])] = t;
 }
 function getJoined(base, parent, rec) {
   if (parent === "合同订单") return _contractByJob[s(rec["JOB No"])];
-  if (parent === "发货批次") return _batchByJobBatch[s(rec["JOB No"]) + "|" + s(rec["发货批次"])];
-  if (parent === "付款条件") return _termByJobKind[s(rec["JOB No"]) + "|" + s(rec["款类"])];
+  if (parent === "发货批次") return _batchByJobBatch[s(rec["JOB No"]) + "\u0001" + s(rec["发货批次"])];
+  if (parent === "付款条件") return _termByJobKind[s(rec["JOB No"]) + "\u0001" + s(rec["款类"])];
   return null;
 }
 function qbTables(base) {
@@ -3438,7 +3442,8 @@ function commitContractEntry() {
     } else draft[name] = input.value.trim();
   }
   const job = s(draft["JOB No"]);
-  if (!/^\d{2}(BS|DS)\d{3}$/.test(job)) errors.push("JOB No 格式应为 YYBS### 或 YYDS###");
+  const error = jobNoError(job);
+  if (error) errors.push(error);
   else if (state.data["合同订单"].some((row) => row !== record && s(row["JOB No"]) === job)) errors.push("JOB No 已存在：" + job);
   if (!draft["客户"]) errors.push("客户不能为空");
   if (errors.length) return showEntryErrors(errors);
@@ -4052,7 +4057,10 @@ function suggestJobNo(kind) {
     const m = String(c["JOB No"] || "").match(re);
     if (m && m[1] === kind) max = Math.max(max, parseInt(m[2], 10));
   }
-  return yy + kind + String(max + 1).padStart(3, "0");
+  const used = new Set(state.data["合同订单"].map(c => s(c["JOB No"])));
+  let candidate;
+  do { candidate = yy + kind + String(++max).padStart(3, "0"); } while (used.has(candidate));
+  return candidate;
 }
 
 function buildNocDatalists() {
@@ -4332,8 +4340,7 @@ async function applyQuoteToNocForm(quoteId) {
 async function openNewOrder() {
   if (!state.data) return;
   buildNocDatalists();
-  $("nocJobKind").value = "BS";
-  $("nocJob").value = suggestJobNo("BS");
+  $("nocJobKind").value = $("nocJob").value = "";
   $("nocCustomer").value = "";
   $("nocAssist").value = "朱方周";
   $("nocContent").value = "";
@@ -4401,7 +4408,8 @@ function readNocForm() {
 
 function validateNoc(f) {
   const errs = [];
-  if (!/^\d{2}(BS|DS)\d{3}$/.test(f.job)) errs.push("JOB No 格式应为 YYBS### 或 YYDS###：" + (f.job || "（空）"));
+  const error = jobNoError(f.job);
+  if (error) errs.push(error);
   else if (state.data["合同订单"].some((c) => String(c["JOB No"]) === f.job)) errs.push("JOB No 已存在：" + f.job);
   if (!f.customer) errs.push("客户不能为空");
   const batches = Array.isArray(f.batches) ? f.batches : [];
@@ -4536,7 +4544,11 @@ $("nocDevRows").addEventListener("click", (e) => {
     nocUpdateSummary();
   }
 });
-$("nocJobKind").addEventListener("change", (e) => { $("nocJob").value = suggestJobNo(e.target.value); });
+$("nocJob").addEventListener("input", () => { $("nocJobKind").value = ""; });
+$("nocJobKind").addEventListener("change", e => {
+  if (e.target.value) $("nocJob").value = suggestJobNo(e.target.value);
+  $("nocJob").select();
+});
 $("nocQuoteTemplate").addEventListener("change", (e) => applyQuoteToNocForm(e.target.value));
 $("nocMasterTermTemplate").addEventListener("change", (e) => fillNocMasterTemplate(e.target.value));
 $("nocPaymentPreset").addEventListener("change", (e) => applyNocPaymentPreset(e.target.value));

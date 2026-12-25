@@ -1,4 +1,4 @@
-﻿#define Version "1.16.8"
+﻿#define Version "1.16.9"
 [Setup]
 AppId=BKTC.LedgerWeb.Windows
 AppName=上海康肯营业管理系统

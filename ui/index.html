@@ -652,8 +652,8 @@
           </label>
           <label>JOB No
             <span class="noc-jobrow">
-              <input id="nocJob" autocomplete="off">
-              <select id="nocJobKind"><option>BS</option><option>DS</option></select>
+              <input id="nocJob" autocomplete="off" placeholder="自由输入编号" spellcheck="false" autocapitalize="off">
+              <select id="nocJobKind" aria-label="可选编号建议"><option value="">自定义</option><option value="BS">生成 BS</option><option value="DS">生成 DS</option></select>
             </span>
           </label>
           <label>客户 <input id="nocCustomer" list="dlCustomer" autocomplete="off" placeholder="输入或选择现有"></label>

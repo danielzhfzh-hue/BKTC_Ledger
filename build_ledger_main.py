@@ -482,7 +482,10 @@ def write_job_sheet(ws, job, ctr, devs, tms, ships, shp_key, invs, pays, rules=N
             (4, s(ctr['JOB No'])), (5, norm_order(ctr['订单内容'])), (7, s(ctr['付款条件'])),
             (11, s(ctr['发货方式'])), (12, s(ctr['发货地点'])), (13, s(ctr['送货地点']))]
     for c, v in val2:
-        set_cell(ws, 3, c, v, align=AL_L)
+        cell = set_cell(ws, 3, c, v, align=AL_L)
+        if c == 4:
+            cell.value = v
+            cell.data_type = 's'
     ws.merge_cells(start_row=3, start_column=5, end_row=3, end_column=6)
     ws.merge_cells(start_row=3, start_column=7, end_row=3, end_column=10)
     order_lines = norm_order(ctr['订单内容']).count('\n') + 1
@@ -1037,6 +1040,28 @@ def compute_unpaid_rows(contracts, terms, shipments, invoices, payments, devices
     return rows
 
 
+def job_sheet_names(jobs):
+    """Keep Excel-only constraints out of order identifiers."""
+    used = {'导航页', '未回收管理表', '尾差处理记录', 'history'}
+    names = {}
+    for index, job in enumerate(sorted(set(jobs)), 1):
+        title = job
+        if (not title or re.search(r'[\\/*?:\[\]"]', title)
+                or title.startswith("'") or title.endswith("'")
+                or len(title.encode("utf-16-le")) > 62 or title.casefold() in used):
+            title = f"JOB-{index}"
+            while title.casefold() in used:
+                title += "_"
+        names[job] = title
+        used.add(title.casefold())
+    return names
+
+
+def job_link(sheet):
+    # D3 stores the literal identifier, including quotes and leading zeros.
+    return f'=HYPERLINK("#\'{sheet}\'!A1",\'{sheet}\'!D3)'
+
+
 def build_unpaid_sheet(wb, contracts, terms, shipments, invoices, payments, devices,
                        job_infos, rules=None):
     """未回收管理表（sheet 2）：客户合并 → JOB 合并 → 批次/款类；金额/预警/原因均为公式。"""
@@ -1073,8 +1098,9 @@ def build_unpaid_sheet(wb, contracts, terms, shipments, invoices, payments, devi
     for row in rows:
         job = row['JOB No']
         info = job_infos.get(job)
+        sheet = (info or {}).get("sheet_ref", job.replace("'", "''"))
         if row['static'] or info is None:
-            vals = [row['客户'], f'=HYPERLINK("#\'{job}\'!A1","{job}")',
+            vals = [row['客户'], job_link(sheet),
                     row['批次'], row['款类'], row['预警等级'], row['开票日期'],
                     row['预定回收日期'], row['未回收金额'], row['未回收原因']]
         else:
@@ -1083,8 +1109,8 @@ def build_unpaid_sheet(wb, contracts, terms, shipments, invoices, payments, devi
             last = 5 + info['n_rows']
             crit = f'"{row["raw_batch"]}"' if row['raw_batch'] else '""'
             amt_f = (f"=MAX(0,ROUND({row['recv']:.10f}-"
-                     f"SUMIFS('{job}'!${pay_c}$6:${pay_c}${last},"
-                     f"'{job}'!${batch_c}$6:${batch_c}${last},$C{r}),2))")
+                     f"SUMIFS('{sheet}'!${pay_c}$6:${pay_c}${last},"
+                     f"'{sheet}'!${batch_c}$6:${batch_c}${last},$C{r}),2))")
             warn_f = (f'=IF($H{r}<={tol:g},"已回清",'
                       f'IF(${warranty_pending_col}{r},"④待确认",'
                       f'IF(AND(${warranty_rule_col}{r}=1,${warranty_end_col}{r}<>"",'
@@ -1102,7 +1128,7 @@ def build_unpaid_sheet(wb, contracts, terms, shipments, invoices, payments, devi
             reason_text = row["未回收原因"].replace('"', '""')
             threshold = 0 if row.get("tail") else tol
             reason_f = f'=IF($H{r}<={threshold:g},"","{reason_text}")'
-            vals = [row['客户'], f'=HYPERLINK("#\'{job}\'!A1","{job}")',
+            vals = [row['客户'], job_link(sheet),
                     row['批次'], row['款类'], warn_f, row['inv_dt'],
                     row['due_dt'], amt_f, reason_f]
         for c, v in enumerate(vals, 1):
@@ -1214,13 +1240,15 @@ def build_from_data(contracts, terms, devices, shipments, invoices, payments, ou
     for c, w in enumerate(nav_widths, 1):
         ws_nav.column_dimensions[chr(64 + c)].width = w
 
+    sheet_names = job_sheet_names(JOBS)
     job_infos = {}
     for job in JOBS:
-        ws = wb.create_sheet(job)
+        ws = wb.create_sheet(sheet_names[job])
         rows, cols, blocks, info = write_job_sheet(
             ws, job, by_job[job], dev_by.get(job, []), terms_by.get(job, []),
             ships_by.get(job, []), shp_key, inv_by.get(job, []), pay_by.get(job, []),
             rules=rules)
+        info["sheet_ref"] = ws.title.replace("'", "''")
         job_infos[job] = info
 
     n_unpaid = build_unpaid_sheet(wb, contracts, terms, shipments, invoices, payments,
@@ -1239,17 +1267,18 @@ def build_from_data(contracts, terms, devices, shipments, invoices, payments, ou
     prev_cust = None
     for i, (cust, job, po, tanto, content, remark) in enumerate(nav_rows):
         info = job_infos[job]
+        sheet = info["sheet_ref"]
         last_data = 5 + info['n_rows']
-        inv_sum = '+'.join(f"SUM('{job}'!{c}6:{c}{last_data})" for c in info['inv_amount_cols']) or '0'
-        pay_sum = '+'.join(f"SUM('{job}'!{c}6:{c}{last_data})" for c in info['pay_amount_cols']) or '0'
-        warn_rng = f"'{job}'!${info['warn_col']}$6:${info['warn_col']}${last_data}"
+        inv_sum = '+'.join(f"SUM('{sheet}'!{c}6:{c}{last_data})" for c in info['inv_amount_cols']) or '0'
+        pay_sum = '+'.join(f"SUM('{sheet}'!{c}6:{c}{last_data})" for c in info['pay_amount_cols']) or '0'
+        warn_rng = f"'{sheet}'!${info['warn_col']}$6:${info['warn_col']}${last_data}"
         vals = [
             cust,
-            f'=HYPERLINK("#\'{job}\'!A1","{job}")',
+            job_link(sheet),
             po, tanto, content,
-            f"=COUNTA('{job}'!D6:D{last_data})",
-            f"=COUNTA('{job}'!A6:A{last_data})",
-            f"=SUM('{job}'!F6:F{last_data})*1.13",
+            f"=COUNTA('{sheet}'!D6:D{last_data})",
+            f"=COUNTA('{sheet}'!A6:A{last_data})",
+            f"=SUM('{sheet}'!F6:F{last_data})*1.13",
             f'={inv_sum}',
             f'={pay_sum}',
             f'=IF(I{nav_row}=0,"",J{nav_row}/I{nav_row})',
@@ -1360,8 +1389,9 @@ def verify(path, rules=None):
 
     wb = load_workbook(path, data_only=False)
     problems = []
+    sheet_names = job_sheet_names(JOBS)
     for job in JOBS:
-        ws = wb[job]
+        ws = wb[sheet_names[job]]
         heads = [ws.cell(5, c).value for c in range(1, ws.max_column + 1)]
         n = ws.max_row - 6  # 最后一行是“返回导航页”
         dev_n = len(dev_by.get(job, []))
@@ -1475,7 +1505,7 @@ def verify(path, rules=None):
                 m = re.search(r'ROUND\(([\d.]+)-SUMIFS', h)
                 if m and abs(float(m.group(1)) - er['recv']) > 0.01:
                     problems.append(('未回收应收常量', er['JOB No'], r, m.group(1), er['recv']))
-                jws = wb[er['JOB No']]
+                jws = wb[sheet_names[er['JOB No']]]
                 pay_letter = next((get_column_letter(c) for c in range(1, jws.max_column + 1)
                                    if jws.cell(5, c).value == f'行回款金额·{er["款类"]}'), None)
                 if pay_letter and f'${pay_letter}$6' not in h:
@@ -1495,7 +1525,7 @@ def verify(path, rules=None):
         problems.append(('未回收合计公式', up.cell(up.max_row, 8).value))
     # 每页最后一行返回导航超链接
     for job in JOBS:
-        ws = wb[job]
+        ws = wb[sheet_names[job]]
         last = ws.max_row
         v = ws.cell(last, 1).value
         if not (isinstance(v, str) and v.startswith('=HYPERLINK') and '返回导航页' in v):

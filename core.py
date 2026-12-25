@@ -438,8 +438,10 @@ def validate(data):
     seen_jobs = set()
     for c in data["合同订单"]:
         job = s(c["JOB No"])
-        if not re.fullmatch(r"\d{2}(BS|DS)\d{3}", job):
-            issues.append({"severity": "error", "msg": f"合同 JOB No 格式不正确：{job!r}"})
+        if not job:
+            issues.append({"severity": "error", "msg": "JOB No 不能为空"})
+        elif re.search(r"[\x00-\x1f\x7f-\x9f]", job):
+            issues.append({"severity": "error", "msg": "JOB No 不能包含控制字符"})
         if job in seen_jobs:
             issues.append({"severity": "error", "msg": f"合同 JOB No 重复：{job!r}"})
         seen_jobs.add(job)
